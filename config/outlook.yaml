@@ -1,0 +1,67 @@
+# Market Outlook module configuration (Stages 2-6).
+# All thresholds, feature caps, and gating switches live here cleanly.
+
+flat_atr_multiple: 0.2
+
+horizons:
+  pre_market:
+    schedule_ist: "08:30-09:10"
+    timeframe: "1d"
+    min_train_bars: 60
+    min_eval_bars: 20
+    purge_bars: 1
+    embargo_bars: 1
+    horizon_bars: 1
+    flat_atr_multiple: 0.2
+  intraday:
+    refresh_minutes: 15
+    horizon_minutes: 60
+    timeframe: "15m"
+    min_train_bars: 160
+    min_eval_bars: 40
+    purge_bars: 4
+    embargo_bars: 4
+    horizon_bars: 4
+    flat_atr_multiple: 0.2
+  next_session:
+    schedule_ist: "15:35"
+    timeframe: "1d"
+    min_train_bars: 60
+    min_eval_bars: 20
+    purge_bars: 1
+    embargo_bars: 1
+    horizon_bars: 1
+    flat_atr_multiple: 0.2
+
+model:
+  l2_reg: 1.0
+  max_iter: 400
+  tol: 0.000001
+  min_walkforward_folds: 3
+  calibration_bins: 10
+  max_calibration_ece: 0.12
+  max_missing_feature_ratio: 0.45
+
+gating:
+  event_buffer_minutes: 60
+  conflicting_model_prob_min: 0.45
+  conflicting_news_tilt_min: 0.35
+  outlook_filter_enabled: false
+
+news:
+  news_in_probability: false
+  min_paired_test_n: 100
+  bootstrap_resamples: 2000
+  tier_weights:
+    official: 1.0
+    reputable_publisher: 0.65
+    social_unverified: 0.0
+  recency_half_life_hours:
+    pre_market: 12.0
+    intraday: 4.0
+    next_session: 12.0
+
+scorecard:
+  min_edge_n: 100
+  edge_bootstrap_resamples: 2000
+

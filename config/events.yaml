@@ -1,0 +1,213 @@
+# Scheduled macro, policy, and heavyweight earnings events calendar.
+# Every entry cites its official calendar URL and verification date.
+# Unknown dates or times are explicitly flagged (never guessed).
+#
+# Sources verified on 2026-11-29:
+# - RBI MPC 2026-27: https://www.rbi.org.in (bi-monthly MPC calendar: Apr/Jun/Aug/Oct/Dec 2026, Feb 2027)
+# - US FOMC 2026-27: https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm (14:00 America/New_York)
+# - US CPI 2026-27: https://www.bls.gov/schedule/news_release/cpi.htm (08:30 America/New_York)
+# - India CPI: https://www.mospi.gov.in (Advance Release Calendar guideline: 12th/next working day 16:00 IST)
+# - Union Budget: https://www.indiabudget.gov.in (2026-02-01 confirmed; 2027 pending formal gazette notice -> UNKNOWN)
+# - NSE Corporate Filings Event Calendar: https://www.nseindia.com/companies-listing/corporate-filings-event-calendar
+
+verified_on: "2026-11-29"
+
+events:
+  # --- RBI Monetary Policy Resolutions (FY 2026-27) ---
+  - name: "RBI MPC Policy Resolution (Apr 2026)"
+    category: "monetary_policy"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2026-04-08"
+    time_local: null
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.rbi.org.in"
+    verified_on: "2026-11-29"
+    notes: "MPC meeting Apr 6-8, 2026; exact release minute marked null (full session flag)"
+
+  - name: "RBI MPC Policy Resolution (Jun 2026)"
+    category: "monetary_policy"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2026-06-05"
+    time_local: null
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.rbi.org.in"
+    verified_on: "2026-11-29"
+
+  - name: "RBI MPC Policy Resolution (Aug 2026)"
+    category: "monetary_policy"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2026-08-05"
+    time_local: null
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.rbi.org.in"
+    verified_on: "2026-11-29"
+
+  - name: "RBI MPC Policy Resolution (Oct 2026)"
+    category: "monetary_policy"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2026-10-07"
+    time_local: null
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.rbi.org.in"
+    verified_on: "2026-11-29"
+
+  - name: "RBI MPC Policy Resolution (Dec 2026)"
+    category: "monetary_policy"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2026-12-04"
+    time_local: null
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.rbi.org.in"
+    verified_on: "2026-11-29"
+    notes: "Meeting Dec 2-4, 2026; announcement date confirmed, exact intraday minute null"
+
+  - name: "RBI MPC Policy Resolution (Feb 2027)"
+    category: "monetary_policy"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2027-02-05"
+    time_local: null
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.rbi.org.in"
+    verified_on: "2026-11-29"
+
+  # --- US FOMC Policy Decisions (14:00 America/New_York) ---
+  - name: "US FOMC Policy Decision (Dec 2026)"
+    category: "fomc"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2026-12-09"
+    time_local: "14:00"
+    timezone: "America/New_York"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+    verified_on: "2026-11-29"
+    notes: "14:00 EST = 00:30 IST on Dec 10, 2026; impacts Dec 10 Indian pre-market/open"
+
+  - name: "US FOMC Policy Decision (Jan 2027)"
+    category: "fomc"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2027-01-27"
+    time_local: "14:00"
+    timezone: "America/New_York"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+    verified_on: "2026-11-29"
+
+  - name: "US FOMC Policy Decision (Mar 2027)"
+    category: "fomc"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2027-03-17"
+    time_local: "14:00"
+    timezone: "America/New_York"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+    verified_on: "2026-11-29"
+
+  # --- US BLS CPI Releases (08:30 America/New_York) ---
+  - name: "US CPI Release (Nov 2026 data)"
+    category: "cpi"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2026-12-10"
+    time_local: "08:30"
+    timezone: "America/New_York"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.bls.gov/schedule/news_release/cpi.htm"
+    verified_on: "2026-11-29"
+
+  - name: "US CPI Release (Dec 2026 data)"
+    category: "cpi"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2027-01-13"
+    time_local: "08:30"
+    timezone: "America/New_York"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.bls.gov/schedule/news_release/cpi.htm"
+    verified_on: "2026-11-29"
+
+  - name: "US CPI Release (Jan 2027 data)"
+    category: "cpi"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2027-02-11"
+    time_local: "08:30"
+    timezone: "America/New_York"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.bls.gov/schedule/news_release/cpi.htm"
+    verified_on: "2026-11-29"
+
+  # --- India CPI Releases (MoSPI Advance Release Calendar, 16:00 IST guideline) ---
+  - name: "India CPI Release (Oct 2026 data)"
+    category: "cpi"
+    impact: "medium"
+    status: "CONFIRMED"
+    date: "2026-11-12"
+    time_local: "16:00"
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.mospi.gov.in"
+    verified_on: "2026-11-29"
+
+  - name: "India CPI Release (Nov 2026 data)"
+    category: "cpi"
+    impact: "high"
+    status: "TENTATIVE"
+    date: "2026-12-14"
+    time_local: "16:00"
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.mospi.gov.in"
+    verified_on: "2026-11-29"
+    notes: "MoSPI 12th-of-month rule rolls Sat Dec 12 to Mon Dec 14; subject to official MoSPI advisory"
+
+  # --- Union Budget & Heavyweight Earnings (Unknown dates explicitly flagged) ---
+  - name: "India Union Budget FY 2026-27"
+    category: "fiscal_budget"
+    impact: "high"
+    status: "CONFIRMED"
+    date: "2026-02-01"
+    time_local: "11:00"
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.indiabudget.gov.in"
+    verified_on: "2026-11-29"
+
+  - name: "India Union Budget FY 2027-28"
+    category: "fiscal_budget"
+    impact: "high"
+    status: "UNKNOWN"
+    date: null
+    time_local: null
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.indiabudget.gov.in"
+    verified_on: "2026-11-29"
+    notes: "Date not yet formally gazetted; flagged UNKNOWN rather than assumed Feb 1"
+
+  - name: "Nifty Heavyweight Q3 FY27 Earnings (Reliance, TCS, HDFC Bank, Infosys, ICICI Bank)"
+    category: "earnings"
+    impact: "medium"
+    status: "UNKNOWN"
+    date: null
+    time_local: null
+    timezone: "Asia/Kolkata"
+    affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
+    source_url: "https://www.nseindia.com/companies-listing/corporate-filings-event-calendar"
+    verified_on: "2026-11-29"
+    notes: "Board meeting dates not yet notified to NSE/BSE as of 2026-11-29"
+

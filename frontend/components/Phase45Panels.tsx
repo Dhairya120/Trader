@@ -4,6 +4,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import {
   API_URL,
   type BacktestRun,
+  fetchJson,
   type JournalAnalytics,
   type JournalEntry,
   type PaperStats,
@@ -65,53 +66,60 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
   const [scenarios, setScenarios] = useState<ScenarioResponse | null>(null);
 
   const loadAll = useCallback(async () => {
-    try {
-      const [cfg, st, setupRes, paperRes, jRes, btRes] = await Promise.all([
-        fetch(`${API_URL}/api/risk/config`).then((r) => r.json()),
-        fetch(`${API_URL}/api/risk/state`).then((r) => r.json()),
-        fetch(`${API_URL}/api/setups`).then((r) => r.json()),
-        fetch(`${API_URL}/api/paper/trades`).then((r) => r.json()),
-        fetch(`${API_URL}/api/journal`).then((r) => r.json()),
-        fetch(`${API_URL}/api/backtests`).then((r) => r.json()),
-      ]);
-      const parsedCfg = cfg as RiskConfig;
+    const [cfgRes, stRes, setupRes, paperRes, journalRes, btRes] = await Promise.allSettled([
+      fetchJson<RiskConfig>(`${API_URL}/api/risk/config`),
+      fetchJson<RiskState>(`${API_URL}/api/risk/state`),
+      fetchJson<{ setups: TradeSetup[] }>(`${API_URL}/api/setups`),
+      fetchJson<{ trades: PaperTrade[]; stats: PaperStats }>(`${API_URL}/api/paper/trades`),
+      fetchJson<{ entries: JournalEntry[]; analytics: JournalAnalytics }>(`${API_URL}/api/journal`),
+      fetchJson<{ runs: BacktestRun[] }>(`${API_URL}/api/backtests`),
+    ]);
+    if (cfgRes.status === "fulfilled") {
+      const parsedCfg = cfgRes.value;
       setRiskConfig(parsedCfg);
       setCapitalInput(parsedCfg.capital);
       setRiskPctInput(parsedCfg.risk_per_trade_pct);
       setDailyLossInput(parsedCfg.max_daily_loss_inr);
       setMaxTradesInput(String(parsedCfg.max_trades_per_day));
-      setRiskState(st as RiskState);
-      setSetups((setupRes as { setups: TradeSetup[] }).setups ?? []);
-      const pBody = paperRes as { trades: PaperTrade[]; stats: PaperStats };
-      setTrades(pBody.trades ?? []);
-      setPaperStats(pBody.stats);
-      const jBody = jRes as { entries: JournalEntry[]; analytics: JournalAnalytics };
-      setJournal(jBody.entries ?? []);
-      setAnalytics(jBody.analytics);
-      setBacktests((btRes as { runs: BacktestRun[] }).runs ?? []);
-    } catch {
-      // ignore transient network errors
     }
+    if (stRes.status === "fulfilled") setRiskState(stRes.value);
+    if (setupRes.status === "fulfilled") setSetups(setupRes.value.setups ?? []);
+    if (paperRes.status === "fulfilled") {
+      setTrades(paperRes.value.trades ?? []);
+      setPaperStats(paperRes.value.stats);
+    }
+    if (journalRes.status === "fulfilled") {
+      setJournal(journalRes.value.entries ?? []);
+      setAnalytics(journalRes.value.analytics);
+    }
+    if (btRes.status === "fulfilled") setBacktests(btRes.value.runs ?? []);
   }, []);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
+  const selectedExchange = selected?.exchange;
+  const selectedSymbol = selected?.tradingsymbol;
+
   useEffect(() => {
-    if (!selected) return;
+    if (!selectedExchange || !selectedSymbol) return;
+    const controller = new AbortController();
     const params = new URLSearchParams({
-      exchange: selected.exchange,
-      tradingsymbol: selected.tradingsymbol,
+      exchange: selectedExchange,
+      tradingsymbol: selectedSymbol,
       timeframe: timeframe === "1m" ? "1d" : timeframe,
     });
-    fetch(`${API_URL}/api/scenarios?${params}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((body: ScenarioResponse | null) => {
-        if (body) setScenarios(body);
+    fetch(`${API_URL}/api/scenarios?${params}`, { signal: controller.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<ScenarioResponse>) : null))
+      .then((body) => {
+        setScenarios(body);
       })
-      .catch(() => undefined);
-  }, [selected, timeframe]);
+      .catch(() => {
+        if (!controller.signal.aborted) setScenarios(null);
+      });
+    return () => controller.abort();
+  }, [selectedExchange, selectedSymbol, timeframe]);
 
   async function saveRiskConfig(event: FormEvent) {
     event.preventDefault();
@@ -559,6 +567,10 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                   </div>
                 ))}
               </div>
+            </div>
+          ) : selected ? (
+            <div className="border border-line bg-ink p-2 text-muted">
+              Scenarios unavailable for {selected.tradingsymbol} until historical candles are synced.
             </div>
           ) : null}
         </div>

@@ -41,6 +41,7 @@ src = [
   "setups",
   "paper",
   "backtest",
+  "outlook",
   "tests",
 ]
 
@@ -61,4 +62,5 @@ include = [
   "setups*",
   "paper*",
   "backtest*",
+  "outlook*",
 ]

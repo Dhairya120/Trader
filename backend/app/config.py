@@ -39,9 +39,24 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = ""
 
+    frontend_origin: str = "http://127.0.0.1:3000"
+    cors_origins: str = ""
+
     @property
-    def frontend_origin(self) -> str:
-        return "http://127.0.0.1:3000"
+    def allowed_origins(self) -> list[str]:
+        """Return explicit allowed browser origins without allowing wildcard '*'."""
+        candidates = [
+            self.frontend_origin.strip(),
+            "http://127.0.0.1:3000",
+            "http://localhost:3000",
+            "http://[::1]:3000",
+            *(item.strip() for item in self.cors_origins.split(",") if item.strip()),
+        ]
+        seen: list[str] = []
+        for origin in candidates:
+            if origin and origin != "*" and origin not in seen:
+                seen.append(origin)
+        return seen
 
     @property
     def holidays_path(self) -> Path:
@@ -54,3 +69,11 @@ class Settings(BaseSettings):
     @property
     def costs_path(self) -> Path:
         return ROOT / "config" / "costs.yaml"
+
+    @property
+    def outlook_config_path(self) -> Path:
+        return ROOT / "config" / "outlook.yaml"
+
+    @property
+    def events_config_path(self) -> Path:
+        return ROOT / "config" / "events.yaml"

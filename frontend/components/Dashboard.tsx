@@ -16,6 +16,7 @@ import {
   type AnalysisPayload,
   API_URL,
   type Candle,
+  fetchJson,
   type Freshness,
   type Health,
   type InstrumentMatch,
@@ -54,6 +55,7 @@ export default function Dashboard() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [lastContactMs, setLastContactMs] = useState<number>(() => Date.now());
   const [apiReachable, setApiReachable] = useState(true);
+  const [httpError, setHttpError] = useState("");
   const [selected, setSelected] = useState<Quote | null>(null);
   const [timeframe, setTimeframe] = useState<TimeframeKey>("5m");
   const [mode, setMode] = useState<"candle" | "line">("candle");
@@ -120,39 +122,50 @@ export default function Dashboard() {
   }, []);
 
   const refreshListsAndQuotes = useCallback(async () => {
-    const [quotes, provider, life, lists, mktOverview, newsBody] = await Promise.all([
-      fetch(`${API_URL}/api/quotes`).then((res) => res.json()),
-      fetch(`${API_URL}/api/provider/status`).then((res) => res.json()),
-      fetch(`${API_URL}/health`).then((res) => res.json()),
-      fetch(`${API_URL}/api/watchlists`).then((res) => res.json()),
-      fetch(`${API_URL}/api/market/overview`).then((res) => res.json()),
-      fetch(`${API_URL}/api/news`).then((res) => res.json()),
-    ]);
-    apply(quotes as QuotePayload);
-    setStatus(provider as ProviderStatus);
-    setHealth(life as Health);
-    setOverview(mktOverview as MarketOverview);
-    setNews(newsBody as NewsPayload);
-    const parsedLists = lists as WatchlistSummary[];
-    setWatchlists(parsedLists);
-    setActiveWatchlistId((prev) =>
-      prev && parsedLists.some((list) => list.id === prev) ? prev : (parsedLists[0]?.id ?? null),
+    const [quotesRes, providerRes, lifeRes, listsRes, overviewRes, newsRes] =
+      await Promise.allSettled([
+        fetchJson<QuotePayload>(`${API_URL}/api/quotes`),
+        fetchJson<ProviderStatus>(`${API_URL}/api/provider/status`),
+        fetchJson<Health>(`${API_URL}/health`),
+        fetchJson<WatchlistSummary[]>(`${API_URL}/api/watchlists`),
+        fetchJson<MarketOverview>(`${API_URL}/api/market/overview`),
+        fetchJson<NewsPayload>(`${API_URL}/api/news`),
+      ]);
+
+    const anyOk = [quotesRes, providerRes, lifeRes, listsRes, overviewRes, newsRes].some(
+      (r) => r.status === "fulfilled",
     );
+    if (!anyOk) {
+      setApiReachable(false);
+      setHttpError(
+        "HTTP API blocked or unreachable from this browser origin. Open http://127.0.0.1:3000 locally or configure CORS_ORIGINS on the backend.",
+      );
+      return;
+    }
+
+    setApiReachable(true);
+    setHttpError("");
+    if (quotesRes.status === "fulfilled") apply(quotesRes.value);
+    if (providerRes.status === "fulfilled") setStatus(providerRes.value);
+    if (lifeRes.status === "fulfilled") setHealth(lifeRes.value);
+    if (overviewRes.status === "fulfilled") setOverview(overviewRes.value);
+    if (newsRes.status === "fulfilled") setNews(newsRes.value);
+    if (listsRes.status === "fulfilled") {
+      const parsedLists = listsRes.value;
+      setWatchlists(parsedLists);
+      setActiveWatchlistId((prev) =>
+        prev && parsedLists.some((list) => list.id === prev) ? prev : (parsedLists[0]?.id ?? null),
+      );
+    }
   }, [apply]);
 
   useEffect(() => {
-    let stop = false;
     const load = async () => {
-      try {
-        await refreshListsAndQuotes();
-      } catch {
-        if (!stop) setApiReachable(false);
-      }
+      await refreshListsAndQuotes();
     };
     void load();
     const id = window.setInterval(() => void load(), 15000);
     return () => {
-      stop = true;
       window.clearInterval(id);
     };
   }, [refreshListsAndQuotes]);
@@ -199,12 +212,15 @@ export default function Dashboard() {
     };
   }, [apply]);
 
+  const selectedExchange = selected?.exchange;
+  const selectedSymbol = selected?.tradingsymbol;
+
   useEffect(() => {
-    if (!selected) return;
+    if (!selectedExchange || !selectedSymbol) return;
     const controller = new AbortController();
     const params = new URLSearchParams({
-      exchange: selected.exchange,
-      tradingsymbol: selected.tradingsymbol,
+      exchange: selectedExchange,
+      tradingsymbol: selectedSymbol,
       timeframe,
     });
     fetch(`${API_URL}/api/candles?${params}`, { signal: controller.signal })
@@ -225,12 +241,14 @@ export default function Dashboard() {
     fetch(`${API_URL}/api/analysis?${params}`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: AnalysisPayload | null) => {
-        if (body) setAnalysis(body);
+        setAnalysis(body);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!controller.signal.aborted) setAnalysis(null);
+      });
 
     return () => controller.abort();
-  }, [selected, timeframe]);
+  }, [selectedExchange, selectedSymbol, timeframe]);
 
   useEffect(() => {
     const query = symbol.trim();
@@ -457,7 +475,11 @@ export default function Dashboard() {
         <span className={socketState === "connected" ? "text-muted" : "text-amber-300"}>
           feed {socketState}
         </span>
-        {!apiReachable ? <span className="text-down">API unreachable</span> : null}
+        {httpError ? (
+          <span className="text-down">{httpError}</span>
+        ) : !apiReachable ? (
+          <span className="text-down">API unreachable</span>
+        ) : null}
         {health && health.database !== "up" ? (
           <span className="text-amber-300">database {health.database}</span>
         ) : null}
@@ -765,7 +787,11 @@ export default function Dashboard() {
               </div>
             </div>
           ) : (
-            <p className="mt-3 text-xs text-muted">Select an instrument to compute indicators.</p>
+            <p className="mt-3 text-xs text-muted">
+              {selected
+                ? "Technical analysis unavailable (waiting for HTTP API response)."
+                : "Select an instrument to compute indicators."}
+            </p>
           )}
         </div>
 

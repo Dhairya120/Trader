@@ -303,3 +303,22 @@ def test_watchlist_crud_and_candle_resampling_endpoints():
         assert all(row["freshness"] == "SIMULATED" for row in quotes["indices"])
 
         assert client.delete(f"/api/watchlists/{created['id']}").status_code == 200
+
+
+def test_cors_origins_cover_loopback_and_reject_wildcard():
+    settings = Settings(cors_origins="https://terminal.example.com, *")
+    origins = settings.allowed_origins
+    assert "http://127.0.0.1:3000" in origins
+    assert "http://localhost:3000" in origins
+    assert "http://[::1]:3000" in origins
+    assert "https://terminal.example.com" in origins
+    assert "*" not in origins
+
+    app = create_app(settings=settings, store=MemoryStore(), provider=build_provider(settings))
+    with TestClient(app) as client:
+        res_local = client.get("/health", headers={"Origin": "http://[::1]:3000"})
+        assert res_local.headers.get("access-control-allow-origin") == "http://[::1]:3000"
+        res_custom = client.get("/health", headers={"Origin": "https://terminal.example.com"})
+        assert res_custom.headers.get("access-control-allow-origin") == "https://terminal.example.com"
+        res_blocked = client.get("/health", headers={"Origin": "https://untrusted.example.com"})
+        assert "access-control-allow-origin" not in res_blocked.headers
