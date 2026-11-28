@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+.kite_token.json
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+.next/
+dist/
+*.log
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+frontend/tsconfig.tsbuildinfo

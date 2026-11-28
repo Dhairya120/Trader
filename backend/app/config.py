@@ -1,0 +1,46 @@
+"""Process settings. Secrets stay here and never go to the frontend."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_env: str = "development"
+    tz: str = "Asia/Kolkata"
+    data_provider: str = "kite"
+    app_secret: str = ""
+
+    kite_api_key: str = ""
+    kite_api_secret: str = ""
+    kite_redirect_url: str = "http://127.0.0.1:5000/callback"
+    kite_token_file: str = ".kite_token.json"
+
+    database_url: str = "postgresql://trader:change_me@localhost:5432/market"
+    redis_url: str = "redis://localhost:6379/0"
+
+    stale_index_seconds: int = 5
+    stale_equity_seconds: int = 15
+    unavailable_seconds: int = 30
+
+    llm_provider: str = ""
+    llm_model: str = ""
+    llm_api_key: str = ""
+
+    @property
+    def frontend_origin(self) -> str:
+        return "http://127.0.0.1:3000"
+
+    @property
+    def holidays_path(self) -> Path:
+        return ROOT / "config" / "market_holidays.yaml"

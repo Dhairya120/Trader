@@ -1,0 +1,39 @@
+# Capital-market holidays for 2026, copied from NSE circulars read on 2026-11-28.
+# Weekdays in a coverage year that are not listed here are treated as trading days.
+# Dates outside coverage years stay UNKNOWN on weekdays. Weekends are CLOSED_WEEKEND
+# unless a special session has both open and close times.
+#
+# Sources:
+# - https://nsearchives.nseindia.com/content/circulars/CMTR71775.pdf (NSE/CMTR/71775, 12 Dec 2025)
+# - https://nsearchives.nseindia.com/content/circulars/CMTR72260.pdf (NSE/CMTR/72260, 12 Jan 2026; adds 15 Jan)
+# Muhurat Trading is on 8 Nov 2026. That circular says the timings "shall be notified
+# subsequently". No timing was in the pages read on 2026-11-28, so open/close are null
+# and that date is UNKNOWN rather than assumed open.
+
+coverage_years:
+  - 2026
+read_on: 2026-11-28
+
+holidays:
+  - {date: 2026-01-15, name: Municipal Corporation Election in Maharashtra}
+  - {date: 2026-01-26, name: Republic Day}
+  - {date: 2026-03-03, name: Holi}
+  - {date: 2026-03-26, name: Shri Ram Navami}
+  - {date: 2026-03-31, name: Shri Mahavir Jayanti}
+  - {date: 2026-04-03, name: Good Friday}
+  - {date: 2026-04-14, name: Dr. Baba Saheb Ambedkar Jayanti}
+  - {date: 2026-05-01, name: Maharashtra Day}
+  - {date: 2026-05-28, name: Bakri Id}
+  - {date: 2026-06-26, name: Muharram}
+  - {date: 2026-09-14, name: Ganesh Chaturthi}
+  - {date: 2026-10-02, name: Mahatma Gandhi Jayanti}
+  - {date: 2026-10-20, name: Dussehra}
+  - {date: 2026-11-10, name: Diwali-Balipratipada}
+  - {date: 2026-11-24, name: Prakash Gurpurb Sri Guru Nanak Dev}
+  - {date: 2026-12-25, name: Christmas}
+
+special_sessions:
+  - date: 2026-11-08
+    name: Muhurat Trading
+    open: null
+    close: null

@@ -1,0 +1,36 @@
+[project]
+name = "market-terminal"
+version = "0.1.0"
+description = "Personal Indian market research terminal"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "pydantic-settings>=2.6",
+  "psycopg[binary]>=3.2",
+  "redis>=5.2",
+  "kiteconnect>=5.0",
+  "cryptography>=43",
+  "pyyaml>=6",
+  "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8",
+  "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["app", "providers", "market", "ingest", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.setuptools.packages.find]
+include = ["app*", "providers*", "market*", "ingest*"]

@@ -1,0 +1,30 @@
+# Charge rates are intentionally empty.
+# The risk engine (Phase 4) must refuse to size a position until verified_on
+# is set from the current official schedules. Do not fill these from memory.
+
+verified_on: null
+max_age_days: 180
+source_url: ""
+notes: "Unset until docs/integrations/costs.md cites the current schedules."
+
+brokerage:
+  model: flat_inr
+  per_order_inr: null
+  pct: null
+
+stt:
+  delivery_sell_pct: null
+  intraday_sell_pct: null
+
+exchange_txn_pct: null
+sebi_pct: null
+gst_pct_on_taxable_charges: null
+stamp_duty:
+  delivery_buy_pct: null
+  intraday_pct: null
+
+slippage:
+  bps: null
+
+liquidity:
+  max_fraction_of_avg_volume: null

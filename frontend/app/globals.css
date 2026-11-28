@@ -1,0 +1,29 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body {
+  background: #0c0e12;
+  color: #e7ecf3;
+  font-family: "Segoe UI", sans-serif;
+}
+
+.num {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.watermark {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  font-size: 8rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: rgba(240, 113, 120, 0.08);
+  z-index: 40;
+}

@@ -1,0 +1,677 @@
+"use client";
+
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import PriceChart from "./PriceChart";
+import {
+  API_URL,
+  type Candle,
+  type Freshness,
+  type Health,
+  type InstrumentMatch,
+  type ProviderStatus,
+  type Quote,
+  type QuotePayload,
+  type WatchlistSummary,
+} from "../lib/types";
+
+const TIMEFRAMES = [
+  { key: "1m", label: "1m" },
+  { key: "5m", label: "5m" },
+  { key: "15m", label: "15m" },
+  { key: "1h", label: "1h" },
+  { key: "1d", label: "D" },
+] as const;
+
+type TimeframeKey = (typeof TIMEFRAMES)[number]["key"];
+
+export default function Dashboard() {
+  const [payload, setPayload] = useState<QuotePayload | null>(null);
+  const [status, setStatus] = useState<ProviderStatus | null>(null);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [watchlists, setWatchlists] = useState<WatchlistSummary[]>([]);
+  const [activeWatchlistId, setActiveWatchlistId] = useState<number | null>(null);
+  const [newWatchlistName, setNewWatchlistName] = useState("");
+  const [clock, setClock] = useState("");
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [lastContactMs, setLastContactMs] = useState<number>(() => Date.now());
+  const [apiReachable, setApiReachable] = useState(true);
+  const [selected, setSelected] = useState<Quote | null>(null);
+  const [timeframe, setTimeframe] = useState<TimeframeKey>("5m");
+  const [mode, setMode] = useState<"candle" | "line">("candle");
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [chartError, setChartError] = useState("");
+  const [symbol, setSymbol] = useState("");
+  const [exchange, setExchange] = useState("NSE");
+  const [suggestions, setSuggestions] = useState<InstrumentMatch[]>([]);
+  const [formError, setFormError] = useState("");
+  const [socketState, setSocketState] = useState<
+    "connecting" | "connected" | "reconnecting" | "disconnected"
+  >("connecting");
+  const disconnectedAtRef = useRef<number | null>(null);
+
+  const apply = useCallback((next: QuotePayload) => {
+    const now = Date.now();
+    setLastContactMs(now);
+    setApiReachable(true);
+    setPayload(next);
+    setSelected((current) => {
+      if (!current) return next.indices[0] ?? next.watchlist[0] ?? null;
+      const pool = [...next.indices, ...next.sectors, ...next.watchlist];
+      return (
+        pool.find(
+          (row) => row.exchange === current.exchange && row.tradingsymbol === current.tradingsymbol,
+        ) ?? current
+      );
+    });
+  }, []);
+
+  useEffect(() => {
+    const tick = () => {
+      const now = new Date();
+      setNowMs(now.getTime());
+      setClock(
+        new Intl.DateTimeFormat("en-IN", {
+          timeZone: "Asia/Kolkata",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }).format(now),
+      );
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const refreshListsAndQuotes = useCallback(async () => {
+    const [quotes, provider, life, lists] = await Promise.all([
+      fetch(`${API_URL}/api/quotes`).then((res) => res.json()),
+      fetch(`${API_URL}/api/provider/status`).then((res) => res.json()),
+      fetch(`${API_URL}/health`).then((res) => res.json()),
+      fetch(`${API_URL}/api/watchlists`).then((res) => res.json()),
+    ]);
+    apply(quotes as QuotePayload);
+    setStatus(provider as ProviderStatus);
+    setHealth(life as Health);
+    const parsedLists = lists as WatchlistSummary[];
+    setWatchlists(parsedLists);
+    setActiveWatchlistId((prev) =>
+      prev && parsedLists.some((list) => list.id === prev) ? prev : (parsedLists[0]?.id ?? null),
+    );
+  }, [apply]);
+
+  useEffect(() => {
+    let stop = false;
+    const load = async () => {
+      try {
+        await refreshListsAndQuotes();
+      } catch {
+        if (!stop) setApiReachable(false);
+      }
+    };
+    void load();
+    const id = window.setInterval(() => void load(), 15000);
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
+  }, [refreshListsAndQuotes]);
+
+  useEffect(() => {
+    let closedByEffect = false;
+    let attempt = 0;
+    let timer: number | null = null;
+    let socket: WebSocket | null = null;
+
+    const connect = () => {
+      if (closedByEffect) return;
+      setSocketState(attempt === 0 ? "connecting" : "reconnecting");
+      socket = new WebSocket(`${API_URL.replace(/^http/, "ws")}/ws/market`);
+      socket.onopen = () => {
+        attempt = 0;
+        disconnectedAtRef.current = null;
+        setSocketState("connected");
+        setApiReachable(true);
+        setLastContactMs(Date.now());
+      };
+      socket.onmessage = (event) => {
+        const message = JSON.parse(event.data as string) as QuotePayload & { type?: string };
+        if (message.indices) apply(message);
+      };
+      socket.onerror = () => {
+        socket?.close();
+      };
+      socket.onclose = () => {
+        if (closedByEffect) return;
+        if (disconnectedAtRef.current === null) disconnectedAtRef.current = Date.now();
+        const delayMs = Math.min(30000, 1000 * 2 ** attempt);
+        attempt += 1;
+        setSocketState("reconnecting");
+        timer = window.setTimeout(connect, delayMs);
+      };
+    };
+
+    connect();
+    return () => {
+      closedByEffect = true;
+      if (timer !== null) window.clearTimeout(timer);
+      socket?.close();
+    };
+  }, [apply]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      exchange: selected.exchange,
+      tradingsymbol: selected.tradingsymbol,
+      timeframe,
+    });
+    fetch(`${API_URL}/api/candles?${params}`, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) {
+          setCandles([]);
+          setChartError("No candles for this symbol.");
+          return;
+        }
+        const body = (await res.json()) as { candles: Candle[] };
+        setCandles(body.candles);
+        setChartError(body.candles.length ? "" : "No candles returned.");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setChartError("Candle request failed.");
+      });
+    return () => controller.abort();
+  }, [selected, timeframe]);
+
+  useEffect(() => {
+    const query = symbol.trim();
+    if (query.length < 2) {
+      setSuggestions([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      fetch(`${API_URL}/api/instruments/search?q=${encodeURIComponent(query)}`, {
+        signal: controller.signal,
+      })
+        .then((res) => (res.ok ? res.json() : []))
+        .then((rows: InstrumentMatch[]) => setSuggestions(rows.slice(0, 8)))
+        .catch(() => undefined);
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [symbol]);
+
+  const effectiveFreshness = useCallback(
+    (row: Quote, kind: "index" | "equity"): Freshness => {
+      if (row.freshness === "SIMULATED") {
+        if (!apiReachable && nowMs - lastContactMs > 30000) return "UNAVAILABLE";
+        return "SIMULATED";
+      }
+      if (!apiReachable) {
+        return nowMs - lastContactMs > 30000 ? "UNAVAILABLE" : "STALE";
+      }
+      const disconnectedAt = disconnectedAtRef.current;
+      if (socketState !== "connected" && disconnectedAt !== null) {
+        const downSec = (nowMs - disconnectedAt) / 1000;
+        const staleLimit = kind === "index" ? 5 : 15;
+        if (downSec > 30) return "UNAVAILABLE";
+        if (downSec > staleLimit && row.freshness === "LIVE") return "STALE";
+      }
+      return row.freshness;
+    },
+    [apiReachable, lastContactMs, nowMs, socketState],
+  );
+
+  const effectiveRow = useCallback(
+    (row: Quote, kind: "index" | "equity"): Quote => {
+      const freshness = effectiveFreshness(row, kind);
+      return freshness === row.freshness
+        ? row
+        : {
+            ...row,
+            freshness,
+            value_label: freshness === "LIVE" ? row.value_label : "last_known",
+          };
+    },
+    [effectiveFreshness],
+  );
+
+  const visibleIndices = useMemo(
+    () => (payload?.indices ?? []).map((row) => effectiveRow(row, "index")),
+    [payload?.indices, effectiveRow],
+  );
+  const visibleSectors = useMemo(
+    () => (payload?.sectors ?? []).map((row) => effectiveRow(row, "index")),
+    [payload?.sectors, effectiveRow],
+  );
+  const visibleWatchlist = useMemo(() => {
+    const rows = (payload?.watchlist ?? []).map((row) => effectiveRow(row, "equity"));
+    if (activeWatchlistId === null) return rows;
+    return rows.filter((row) => row.watchlist_id === activeWatchlistId);
+  }, [payload?.watchlist, activeWatchlistId, effectiveRow]);
+
+  const simulated = useMemo(() => {
+    const rows = [
+      ...(payload?.indices ?? []),
+      ...(payload?.sectors ?? []),
+      ...(payload?.watchlist ?? []),
+    ];
+    return rows.some((row) => row.freshness === "SIMULATED" || row.source === "simulated");
+  }, [payload]);
+
+  async function addSymbol(event: FormEvent) {
+    event.preventDefault();
+    await submitSymbol(exchange, symbol);
+  }
+
+  async function submitSymbol(targetExchange: string, targetSymbol: string) {
+    setFormError("");
+    const watchlistId = activeWatchlistId ?? watchlists[0]?.id;
+    if (!watchlistId) {
+      setFormError("Watchlist is unavailable.");
+      return;
+    }
+    const res = await fetch(`${API_URL}/api/watchlists/${watchlistId}/items`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ exchange: targetExchange, tradingsymbol: targetSymbol }),
+    });
+    if (!res.ok) {
+      const body = (await res.json()) as { detail?: string };
+      setFormError(body.detail ?? "Could not add that symbol.");
+      return;
+    }
+    setSymbol("");
+    setSuggestions([]);
+    await refreshListsAndQuotes();
+  }
+
+  async function removeSymbol(row: Quote) {
+    if (!row.watchlist_id || !row.instrument_id) return;
+    await fetch(`${API_URL}/api/watchlists/${row.watchlist_id}/items/${row.instrument_id}`, {
+      method: "DELETE",
+    });
+    await refreshListsAndQuotes();
+  }
+
+  async function createWatchlist(event: FormEvent) {
+    event.preventDefault();
+    const clean = newWatchlistName.trim();
+    if (!clean) return;
+    const res = await fetch(`${API_URL}/api/watchlists`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: clean }),
+    });
+    if (res.ok) {
+      const created = (await res.json()) as WatchlistSummary;
+      setNewWatchlistName("");
+      setActiveWatchlistId(created.id);
+      await refreshListsAndQuotes();
+    }
+  }
+
+  async function deleteCurrentWatchlist() {
+    if (activeWatchlistId === null || watchlists.length <= 1) return;
+    await fetch(`${API_URL}/api/watchlists/${activeWatchlistId}`, { method: "DELETE" });
+    setActiveWatchlistId(null);
+    await refreshListsAndQuotes();
+  }
+
+  function onWatchKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (!visibleWatchlist.length || !selected) return;
+    const index = visibleWatchlist.findIndex(
+      (row) => row.exchange === selected.exchange && row.tradingsymbol === selected.tradingsymbol,
+    );
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setSelected(
+        visibleWatchlist[Math.min(visibleWatchlist.length - 1, Math.max(index, 0) + 1)] ??
+          visibleWatchlist[0],
+      );
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setSelected(visibleWatchlist[Math.max(0, index - 1)] ?? visibleWatchlist[0]);
+    }
+  }
+
+  const session = payload?.session;
+  const selectedEffective = selected
+    ? effectiveRow(selected, selected.role === "watch" ? "equity" : "index")
+    : null;
+
+  return (
+    <main className="min-h-screen bg-ink">
+      {simulated ? <div className="watermark">SIMULATED</div> : null}
+      <header className="sticky top-0 z-30 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-ink px-4 py-2 text-sm">
+        <strong className="tracking-wide">TERMINAL</strong>
+        <span
+          className={
+            session?.state === "OPEN" || session?.state === "SPECIAL_SESSION"
+              ? "text-up"
+              : session?.state === "UNKNOWN"
+                ? "text-down"
+                : "text-amber-300"
+          }
+        >
+          {session?.label ?? "Session unavailable"}
+        </span>
+        <span className="num text-muted">{clock} IST</span>
+        <span className="text-muted">{status?.message ?? "Checking data session"}</span>
+        {status?.last_error ? (
+          <span className="text-xs text-down">({status.last_error})</span>
+        ) : null}
+        {status?.login_path && !status.connected ? (
+          <a className="underline" href={`${API_URL}${status.login_path}`}>
+            Log in to Kite
+          </a>
+        ) : null}
+        <span className={socketState === "connected" ? "text-muted" : "text-amber-300"}>
+          feed {socketState}
+        </span>
+        {!apiReachable ? <span className="text-down">API unreachable</span> : null}
+        {health && health.database !== "up" ? (
+          <span className="text-amber-300">database {health.database}</span>
+        ) : null}
+        <span className="ml-auto text-muted">
+          Analysis tool, not investment advice. No guarantee of profit.
+        </span>
+      </header>
+
+      {session?.state === "UNKNOWN" ? (
+        <div className="border-b border-down bg-panel px-4 py-2 text-xs text-down">
+          Holiday calendar status is UNKNOWN ({session.label}). The terminal will not assume the
+          market is open.
+        </div>
+      ) : null}
+
+      <section className="grid gap-3 p-4 md:grid-cols-3">
+        {visibleIndices.map((row) => (
+          <QuoteCard
+            key={`${row.exchange}:${row.tradingsymbol}`}
+            row={row}
+            onSelect={setSelected}
+          />
+        ))}
+      </section>
+
+      <section className="flex gap-2 overflow-x-auto px-4 pb-3">
+        {visibleSectors.map((row) => (
+          <button
+            key={`${row.exchange}:${row.label}`}
+            type="button"
+            onClick={() => setSelected(row)}
+            className="min-w-44 border border-line bg-panel px-3 py-2 text-left"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-muted">{row.label}</span>
+              <FreshnessBadge freshness={row.freshness} />
+            </div>
+            <Price row={row} />
+            <div className="mt-1 text-[10px] text-muted">
+              {row.value_label === "live" ? "live" : "last known"}
+              {row.exchange_timestamp ? ` · ${stamp(row.exchange_timestamp)} IST` : ""}
+            </div>
+          </button>
+        ))}
+      </section>
+
+      <section className="grid gap-3 px-4 pb-6 lg:grid-cols-[340px_1fr]">
+        <div className="border border-line bg-panel" tabIndex={0} onKeyDown={onWatchKey}>
+          <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+            <span className="text-xs uppercase tracking-wide text-muted">Watchlist</span>
+            <div className="flex items-center gap-2">
+              {watchlists.length > 0 ? (
+                <select
+                  aria-label="Active watchlist"
+                  value={activeWatchlistId ?? watchlists[0]?.id}
+                  onChange={(event) => setActiveWatchlistId(Number(event.target.value))}
+                  className="bg-ink px-2 py-0.5 text-xs"
+                >
+                  {watchlists.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {watchlists.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => void deleteCurrentWatchlist()}
+                  className="text-xs text-muted hover:text-down"
+                >
+                  Delete list
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <form onSubmit={createWatchlist} className="flex gap-2 border-b border-line px-2 py-1.5">
+            <input
+              value={newWatchlistName}
+              onChange={(event) => setNewWatchlistName(event.target.value)}
+              placeholder="New watchlist name"
+              className="w-full bg-ink px-2 py-1 text-xs"
+            />
+            <button type="submit" className="border border-line px-2 text-xs text-muted">
+              New
+            </button>
+          </form>
+
+          <form onSubmit={addSymbol} className="relative flex gap-2 border-b border-line p-2">
+            <select
+              value={exchange}
+              onChange={(event) => setExchange(event.target.value)}
+              className="bg-ink px-2 py-1 text-sm"
+            >
+              <option>NSE</option>
+              <option>BSE</option>
+            </select>
+            <input
+              value={symbol}
+              onChange={(event) => setSymbol(event.target.value)}
+              placeholder="Symbol (search or enter)"
+              className="w-full bg-ink px-2 py-1 text-sm uppercase"
+            />
+            <button type="submit" className="border border-line px-2 text-sm">
+              Add
+            </button>
+            {suggestions.length > 0 ? (
+              <ul className="absolute left-2 right-2 top-11 z-20 max-h-48 overflow-y-auto border border-line bg-ink text-xs shadow-lg">
+                {suggestions.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => void submitSymbol(item.exchange, item.tradingsymbol)}
+                      className="flex w-full items-center justify-between px-2 py-1.5 text-left hover:bg-panel"
+                    >
+                      <span>
+                        {item.exchange}:{item.tradingsymbol}
+                      </span>
+                      <span className="truncate pl-2 text-muted">{item.name ?? ""}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </form>
+          {formError ? <p className="px-3 py-2 text-xs text-down">{formError}</p> : null}
+          <ul>
+            {visibleWatchlist.map((row) => (
+              <li
+                key={row.instrument_id}
+                className="flex items-center gap-2 border-b border-line px-3 py-2"
+              >
+                <button type="button" className="flex-1 text-left" onClick={() => setSelected(row)}>
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <span>
+                      {row.exchange}:{row.tradingsymbol}
+                    </span>
+                    <FreshnessBadge freshness={row.freshness} />
+                  </div>
+                  <Price row={row} />
+                  <div className="text-[10px] text-muted">
+                    {row.value_label === "live" ? "live" : "last known"}
+                    {row.exchange_timestamp ? ` · ${stamp(row.exchange_timestamp)} IST` : ""}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="text-xs text-muted hover:text-down"
+                  onClick={() => void removeSymbol(row)}
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+            {visibleWatchlist.length === 0 ? (
+              <li className="px-3 py-4 text-sm text-muted">No symbols yet.</li>
+            ) : null}
+          </ul>
+        </div>
+
+        <div className="border border-line bg-panel">
+          <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+            <strong>
+              {selectedEffective
+                ? `${selectedEffective.exchange}:${selectedEffective.tradingsymbol}`
+                : "Chart"}
+            </strong>
+            {selectedEffective ? <FreshnessBadge freshness={selectedEffective.freshness} /> : null}
+            {selectedEffective?.exchange_timestamp ? (
+              <span className="text-xs text-muted">
+                {selectedEffective.value_label === "live" ? "live" : "last known"} ·{" "}
+                {stamp(selectedEffective.exchange_timestamp)} IST
+              </span>
+            ) : null}
+            <div className="ml-auto flex gap-1">
+              {TIMEFRAMES.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTimeframe(item.key)}
+                  className={`px-2 py-1 text-xs ${
+                    timeframe === item.key ? "bg-ink text-white" : "text-muted"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="px-2 py-1 text-xs text-muted"
+                onClick={() => setMode(mode === "candle" ? "line" : "candle")}
+              >
+                {mode === "candle" ? "Line" : "Candle"}
+              </button>
+            </div>
+          </div>
+          {chartError ? <p className="px-3 py-2 text-sm text-muted">{chartError}</p> : null}
+          {candles.some((bar) => bar.has_gap) ? (
+            <p className="px-3 pt-2 text-xs text-amber-300">
+              One or more resampled bars contain missing minutes (gaps not interpolated).
+            </p>
+          ) : null}
+          {candles.every((bar) => bar.volume === null) && candles.length > 0 ? (
+            <p className="px-3 pt-2 text-xs text-muted">Volume unavailable on this series.</p>
+          ) : null}
+          <PriceChart candles={candles} mode={mode} />
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function QuoteCard({ row, onSelect }: { row: Quote; onSelect: (row: Quote) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(row)}
+      className="border border-line bg-panel p-3 text-left"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span>{row.label ?? row.tradingsymbol}</span>
+        <FreshnessBadge freshness={row.freshness} />
+      </div>
+      <Price row={row} />
+      <dl className="mt-3 grid grid-cols-4 gap-2 text-xs text-muted">
+        <Stat label="Open" value={row.open} />
+        <Stat label="High" value={row.high} />
+        <Stat label="Low" value={row.low} />
+        <Stat label="Prev" value={row.prev_close} />
+      </dl>
+      <p className="mt-2 text-xs text-muted">
+        Vol {row.volume ?? "—"} · {row.value_label === "live" ? "live" : "last known"}
+        {row.exchange_timestamp ? ` · ${stamp(row.exchange_timestamp)} IST` : ""}
+        {row.source ? ` · ${row.source}` : ""}
+      </p>
+      {row.reason ? <p className="mt-1 text-xs text-amber-300">{row.reason}</p> : null}
+    </button>
+  );
+}
+
+function Price({ row }: { row: Quote }) {
+  const numericChange = row.change !== null ? Number(row.change) : null;
+  const color =
+    numericChange === null || numericChange === 0
+      ? "text-muted"
+      : numericChange > 0
+        ? "text-up"
+        : "text-down";
+  return (
+    <div className="mt-1">
+      <div className="num text-xl">{row.last_price ?? "—"}</div>
+      <div className={`num text-sm ${color}`}>
+        {row.change ?? "—"} {row.change_pct ? `(${row.change_pct}%)` : ""}
+      </div>
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string | null }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd className="num text-white">{value ?? "—"}</dd>
+    </div>
+  );
+}
+
+function FreshnessBadge({ freshness }: { freshness: Quote["freshness"] }) {
+  const tone =
+    freshness === "LIVE"
+      ? "text-up border-up"
+      : freshness === "SIMULATED"
+        ? "text-amber-300 border-amber-300"
+        : freshness === "STALE" || freshness === "DELAYED"
+          ? "text-amber-300 border-amber-300"
+          : "text-muted border-line";
+  return (
+    <span className={`border px-1.5 py-0.5 text-[10px] tracking-wide ${tone}`}>{freshness}</span>
+  );
+}
+
+function stamp(value: string) {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(new Date(value));
+}

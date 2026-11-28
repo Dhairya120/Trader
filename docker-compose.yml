@@ -1,0 +1,21 @@
+# Local data stores only. The API, worker, and Next.js run on the host
+# so the Kite browser redirect to 127.0.0.1:5000 does not depend on Docker.
+services:
+  timescaledb:
+    image: timescale/timescaledb:2.17.2-pg16
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: trader
+      POSTGRES_PASSWORD: change_me
+      POSTGRES_DB: market
+    volumes:
+      - market_pg:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+
+volumes:
+  market_pg:
