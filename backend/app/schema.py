@@ -210,6 +210,7 @@ TABLES: tuple[str, ...] = (
       quantity integer,
       max_loss_inr numeric,
       holding_period text,
+      confidence_note text,
       invalidation text,
       facts jsonb NOT NULL,
       data_freshness freshness_state NOT NULL,
@@ -291,6 +292,7 @@ def migrate(conn) -> None:
         _ensure_enum(conn, name, labels)
     for statement in TABLES:
         conn.execute(statement)
+    conn.execute("ALTER TABLE trade_setups ADD COLUMN IF NOT EXISTS confidence_note text")
     _indexes(conn)
     _hypertable(conn, "ticks", "received_at", "1 day")
     _hypertable(conn, "candles", "open_time", "7 days")

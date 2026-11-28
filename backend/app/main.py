@@ -6,22 +6,55 @@ import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from dataclasses import asdict
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+from ai.client import LLMClient, build_llm_client, summarize_market
+from ai.facts import build_facts_document
+from backtest.adjustments import CorporateActionRecord, adjust_bars
+from backtest.engine import run_walk_forward
+from backtest.scenarios import compute_scenarios
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
+from indicators.structure import analyze_structure
+from indicators.ta import compute_indicators, compute_overlays
 from ingest.candles import Bar, LiveCandleBuilder, TickEvent
 from ingest.freshness import classify
 from ingest.resample import resample
+from market.breadth import (
+    compute_breadth_and_movers,
+    compute_sector_performance,
+    external_unavailable_panels,
+)
 from market.holidays import load_calendar, sync_calendar_to_store
 from market.session import IST, evaluate_session
 from market.universe import resolve
+from news.feeds import load_news_config
+from news.ingest import enrich_news_item, fetch_news_feeds
+from paper.blotter import (
+    close_paper_trade,
+    compute_paper_stats,
+    compute_unrealized_pnl,
+    open_paper_trade,
+)
+from paper.journal import compute_journal_analytics
 from providers.base import InstrumentRecord, QuoteRecord
 from providers.factory import build_provider
 from providers.kite.provider import KiteProvider, next_6am_ist
 from pydantic import BaseModel
+from reports.skeletons import build_closing_skeleton, build_pre_market_skeleton
+from risk.costs import load_cost_schedule
+from risk.lockout import evaluate_lockout
+from risk.sizer import SizeRequest, size_position
+from setups.engine import (
+    INTRADAY_SETUPS,
+    SWING_HORIZONS,
+    SWING_SETUPS,
+    RiskConfigData,
+    evaluate_setup,
+)
 
 from app.config import Settings
 from app.crypto import decrypt_token, encrypt_token
@@ -40,8 +73,9 @@ INTERVALS = {
     "1h": "60minute",
     "1d": "day",
 }
-RESAMPLE_TIMEFRAMES = {"3m", "5m", "15m", "30m", "1h", "4h"}
-VALID_TIMEFRAMES = {"1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"}
+INTRADAY_RESAMPLE = {"3m", "5m", "15m", "30m", "1h", "4h"}
+DAILY_RESAMPLE = {"1w", "1mo"}
+VALID_TIMEFRAMES = {"1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1mo"}
 
 
 class WatchlistIn(BaseModel):
@@ -51,6 +85,91 @@ class WatchlistIn(BaseModel):
 class WatchItemIn(BaseModel):
     exchange: str
     tradingsymbol: str
+
+
+class SummaryRequest(BaseModel):
+    exchange: str = "NSE"
+    tradingsymbol: str = "NIFTY 50"
+    timeframe: str = "1d"
+
+
+class RiskConfigIn(BaseModel):
+    capital: str
+    risk_per_trade_pct: str
+    risk_per_trade_inr: str | None = None
+    max_daily_loss_inr: str
+    max_trades_per_day: int
+    max_open_positions: int
+    min_reward_risk: str
+    style: str = "intraday"
+    preferred_mode: str = "both"
+    loss_measure: str = "realized_only"
+
+
+class SizeIn(BaseModel):
+    entry: str
+    stop: str
+    target: str | None = None
+    side: str = "long"
+    style: str = "intraday"
+    exchange: str = "NSE"
+    lot_size: int = 1
+    freshness: str = "LIVE"
+
+
+class SetupEvalIn(BaseModel):
+    exchange: str = "NSE"
+    tradingsymbol: str = "NIFTY 50"
+    style: str = "intraday"
+    setup_type: str = "sr_breakout"
+    holding_period: str | None = None
+    timeframe: str = "5m"
+
+
+class PaperOpenIn(BaseModel):
+    exchange: str
+    tradingsymbol: str
+    setup_id: int | None = None
+    style: str = "intraday"
+    setup_type: str = "manual"
+    direction: str = "long"
+    quantity: int
+    entry_price: str | None = None
+    stop_loss: str
+    target: str | None = None
+
+
+class PaperCloseIn(BaseModel):
+    exit_price: str | None = None
+
+
+class JournalIn(BaseModel):
+    paper_trade_id: int | None = None
+    tradingsymbol: str | None = None
+    strategy: str | None = None
+    notes: str | None = None
+    market_conditions: str | None = None
+    emotional_notes: str | None = None
+
+
+class BacktestRunIn(BaseModel):
+    exchange: str = "NSE"
+    tradingsymbol: str = "NIFTY 50"
+    style: str = "swing"
+    strategy: str = "trend_continuation"
+    timeframe: str = "1d"
+    min_sample_size: int = 30
+
+
+class CorpActionIn(BaseModel):
+    exchange: str
+    tradingsymbol: str
+    action_type: str
+    ex_date: str
+    ratio_numerator: str | None = None
+    ratio_denominator: str | None = None
+    cash_amount: str | None = None
+    source: str = "manual"
 
 
 class Hub:
@@ -68,14 +187,20 @@ def create_app(
     settings: Settings | None = None,
     store: MemoryStore | None = None,
     provider=None,
+    llm_client: LLMClient | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     calendar = load_calendar(settings.holidays_path)
+    news_config = load_news_config(settings.news_feeds_path)
+    costs = load_cost_schedule(settings.costs_path)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.settings = settings
         app.state.calendar = calendar
+        app.state.news_config = news_config
+        app.state.costs = costs
+        app.state.feed_errors = []
         app.state.hub = Hub()
         app.state.db_error = None
         app.state.redis_error = None
@@ -101,6 +226,10 @@ def create_app(
             )
         else:
             app.state.provider = provider
+        if llm_client is None:
+            app.state.llm_client = _safe_llm_client(settings)
+        else:
+            app.state.llm_client = llm_client
         _bootstrap(app.state.store, app.state.provider)
         _start_provider_stream(app)
         task = asyncio.create_task(_poll(app))
@@ -114,12 +243,16 @@ def create_app(
     app = FastAPI(title="Market terminal", lifespan=lifespan)
     app.state.settings = settings
     app.state.calendar = calendar
+    app.state.news_config = news_config
+    app.state.costs = costs
+    app.state.feed_errors = []
     app.state.hub = Hub()
     app.state.db_error = None
     app.state.redis_error = "unavailable"
     app.state.redis = None
     app.state.live_quotes = {}
     app.state.candle_builder = LiveCandleBuilder()
+    app.state.llm_client = llm_client
     if store is not None:
         app.state.store = store
     if provider is not None:
@@ -270,20 +403,15 @@ def create_app(
         if timeframe not in VALID_TIMEFRAMES:
             raise HTTPException(
                 status_code=400,
-                detail="timeframe must be 1m, 3m, 5m, 15m, 30m, 1h, 4h, or 1d",
+                detail="timeframe must be 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1d, 1w, or 1mo",
             )
-        if instrument and ":" in instrument:
-            ex_part, sym_part = instrument.split(":", 1)
-        else:
-            ex_part, sym_part = exchange, tradingsymbol
-        ex_clean = ex_part.strip().upper()
-        sym_clean = sym_part.strip().upper()
+        ex_clean, sym_clean = _split_instrument(exchange, tradingsymbol, instrument)
         row = app.state.store.get(ex_clean, sym_clean)
         if row is None or row.instrument_token is None:
             raise HTTPException(status_code=404, detail="instrument is not in the dump")
 
         end = _parse_ts(to_ts) or datetime.now(IST)
-        start = _parse_ts(from_ts) or (end - timedelta(days=5 if timeframe != "1d" else 120))
+        start = _parse_ts(from_ts) or _default_start(end, timeframe)
         cached = _load_or_build_candles(
             app.state.store,
             app.state.provider,
@@ -313,6 +441,540 @@ def create_app(
                 if not bar.is_gap
             ],
         }
+
+    @app.get("/api/analysis")
+    def analysis(
+        exchange: str = "NSE",
+        tradingsymbol: str = "NIFTY 50",
+        timeframe: str = "1d",
+    ):
+        if timeframe not in VALID_TIMEFRAMES:
+            raise HTTPException(status_code=400, detail="Unsupported timeframe")
+        ex_clean = exchange.strip().upper()
+        sym_clean = tradingsymbol.strip().upper()
+        return _compute_analysis_payload(app, ex_clean, sym_clean, timeframe)
+
+    @app.get("/api/market/overview")
+    def market_overview():
+        session_snap, cards, watch = dashboard_rows(
+            app.state.store,
+            app.state.provider,
+            app.state.settings,
+            app.state.calendar,
+            live_cache=app.state.live_quotes,
+        )
+        session_dict = {
+            "state": session_snap.state.value,
+            "label": session_snap.label,
+            "allows_live": session_snap.allows_live,
+            "calendar": app.state.calendar.source,
+        }
+        indices = [row for row in cards if row["role"] == "headline"]
+        sectors_ranked = compute_sector_performance(
+            [row for row in cards if row["role"] == "sector"]
+        )
+        breadth = compute_breadth_and_movers(watch)
+        news_rows = _enriched_news(app)
+        return {
+            "session": session_dict,
+            "sector_performance": sectors_ranked,
+            "breadth": breadth,
+            "external": external_unavailable_panels(),
+            "reports": {
+                "pre_market": build_pre_market_skeleton(
+                    session=session_dict,
+                    indices=indices,
+                    sectors=sectors_ranked,
+                    breadth=breadth,
+                    news_items=news_rows,
+                ),
+                "closing": build_closing_skeleton(
+                    session=session_dict,
+                    indices=indices,
+                    sectors=sectors_ranked,
+                    breadth=breadth,
+                    news_items=news_rows,
+                ),
+            },
+        }
+
+    @app.get("/api/news")
+    def get_news(limit: int = 30):
+        return {
+            "items": _enriched_news(app, limit=limit),
+            "feed_errors": app.state.feed_errors,
+            "stale_after_hours": app.state.settings.news_stale_hours,
+        }
+
+    @app.post("/api/news/refresh")
+    def refresh_news():
+        records, errors = fetch_news_feeds(app.state.news_config.feeds)
+        inserted = app.state.store.save_news_items(records)
+        app.state.feed_errors = errors
+        return {
+            "inserted": inserted,
+            "total_fetched": len(records),
+            "feed_errors": errors,
+            "items": _enriched_news(app),
+        }
+
+    @app.get("/api/ai/facts")
+    def ai_facts(
+        exchange: str = "NSE",
+        tradingsymbol: str = "NIFTY 50",
+        timeframe: str = "1d",
+    ):
+        return _build_ai_facts(
+            app, exchange.strip().upper(), tradingsymbol.strip().upper(), timeframe
+        )
+
+    @app.post("/api/ai/summary")
+    def ai_summary(body: SummaryRequest):
+        ex_clean = body.exchange.strip().upper()
+        sym_clean = body.tradingsymbol.strip().upper()
+        tf = body.timeframe if body.timeframe in VALID_TIMEFRAMES else "1d"
+        facts = _build_ai_facts(app, ex_clean, sym_clean, tf)
+        result = summarize_market(app.state.llm_client, facts)
+        return {**result, "facts": facts}
+
+    @app.get("/api/risk/config")
+    def get_risk_config():
+        cfg = app.state.store.load_risk_config()
+        costs = app.state.costs
+        return {
+            "capital": str(cfg.capital),
+            "risk_per_trade_pct": str(cfg.risk_per_trade_pct),
+            "risk_per_trade_inr": str(cfg.risk_per_trade_inr) if cfg.risk_per_trade_inr else None,
+            "max_daily_loss_inr": str(cfg.max_daily_loss_inr),
+            "max_trades_per_day": cfg.max_trades_per_day,
+            "max_open_positions": cfg.max_open_positions,
+            "min_reward_risk": str(cfg.min_reward_risk),
+            "style": cfg.style,
+            "preferred_mode": cfg.preferred_mode,
+            "loss_measure": cfg.loss_measure,
+            "costs_verified_on": costs.verified_on.isoformat() if costs.verified_on else None,
+            "costs_source_url": costs.source_url,
+            "costs_valid": costs.is_verified(datetime.now(IST).date()),
+        }
+
+    @app.put("/api/risk/config")
+    def update_risk_config(body: RiskConfigIn):
+        cfg = RiskConfigData(
+            capital=Decimal(body.capital),
+            risk_per_trade_pct=Decimal(body.risk_per_trade_pct),
+            risk_per_trade_inr=(
+                Decimal(body.risk_per_trade_inr) if body.risk_per_trade_inr else None
+            ),
+            max_daily_loss_inr=Decimal(body.max_daily_loss_inr),
+            max_trades_per_day=body.max_trades_per_day,
+            max_open_positions=body.max_open_positions,
+            min_reward_risk=Decimal(body.min_reward_risk),
+            style=body.style,
+            preferred_mode=body.preferred_mode,
+            loss_measure=body.loss_measure,
+        )
+        app.state.store.save_risk_config(cfg, costs_verified_on=app.state.costs.verified_on)
+        return get_risk_config()
+
+    @app.get("/api/risk/state")
+    def get_risk_state():
+        today = datetime.now(IST).date()
+        cfg = app.state.store.load_risk_config()
+        state = app.state.store.load_daily_risk_state(today)
+        lock = evaluate_lockout(
+            state,
+            today=today,
+            max_daily_loss_inr=cfg.max_daily_loss_inr,
+            max_trades_per_day=cfg.max_trades_per_day,
+        )
+        return {
+            "session_date": today.isoformat(),
+            "realized_loss_inr": str(state.realized_loss_inr),
+            "max_daily_loss_inr": str(cfg.max_daily_loss_inr),
+            "closed_trades_count": state.closed_trades_count,
+            "max_trades_per_day": cfg.max_trades_per_day,
+            "state": lock.state,
+            "can_trade": lock.can_trade,
+            "reason": lock.reason,
+        }
+
+    @app.post("/api/risk/size")
+    def compute_size(body: SizeIn):
+        cfg = app.state.store.load_risk_config()
+        res = size_position(
+            SizeRequest(
+                entry=Decimal(body.entry),
+                stop=Decimal(body.stop),
+                side=body.side,
+                capital=cfg.capital,
+                risk_pct=cfg.risk_per_trade_pct / Decimal("100"),
+                risk_inr_cap=cfg.risk_per_trade_inr,
+                lot_size=body.lot_size,
+                costs=app.state.costs,
+                freshness=body.freshness,
+                target=Decimal(body.target) if body.target else None,
+                min_reward_risk=cfg.min_reward_risk,
+                style=body.style,
+                exchange=body.exchange,
+                as_of_date=datetime.now(IST).date(),
+            )
+        )
+        return {
+            "quantity": res.quantity,
+            "risk_per_unit": str(res.risk_per_unit),
+            "max_risk_amount": str(res.max_risk_amount),
+            "estimated_costs_per_unit": str(res.estimated_costs_per_unit),
+            "max_loss_inr": str(res.max_loss_inr),
+            "reward_risk": str(res.reward_risk) if res.reward_risk is not None else None,
+            "rejected_reason": res.rejected_reason,
+        }
+
+    @app.get("/api/setups")
+    def list_setups():
+        return {
+            "intraday_types": list(INTRADAY_SETUPS),
+            "swing_types": list(SWING_SETUPS),
+            "swing_horizons": list(SWING_HORIZONS),
+            "setups": app.state.store.list_trade_setups(),
+        }
+
+    @app.post("/api/setups/evaluate")
+    def evaluate_trade_setup(body: SetupEvalIn):
+        ex_clean = body.exchange.strip().upper()
+        sym_clean = body.tradingsymbol.strip().upper()
+        row = app.state.store.get(ex_clean, sym_clean)
+        if row is None or row.instrument_token is None:
+            raise HTTPException(status_code=404, detail="Instrument not in dump")
+
+        now = datetime.now(IST)
+        session_snap = evaluate_session(now, app.state.calendar)
+        bars = _load_or_build_candles(
+            app.state.store,
+            app.state.provider,
+            row.id,
+            row.instrument_token,
+            body.timeframe,
+            _default_start(now, body.timeframe),
+            now,
+        )
+        quote = app.state.live_quotes.get((ex_clean, sym_clean)) or app.state.store.load_quotes(
+            [(ex_clean, sym_clean)]
+        ).get((ex_clean, sym_clean))
+        kind = "index" if any(
+            item.exchange == ex_clean and item.tradingsymbol == sym_clean
+            for item in resolve(app.state.store.symbol_map())
+        ) else "equity"
+        freshness = (
+            classify(
+                now,
+                quote.exchange_timestamp if quote else None,
+                session=session_snap,
+                kind=kind,
+                provider_connected=app.state.provider.status().connected,
+                source=quote.source if quote else "unknown",
+                stale_index_seconds=app.state.settings.stale_index_seconds,
+                stale_equity_seconds=app.state.settings.stale_equity_seconds,
+                unavailable_seconds=app.state.settings.unavailable_seconds,
+            )
+            if quote
+            else "UNAVAILABLE"
+        )
+        cfg = app.state.store.load_risk_config()
+        state = app.state.store.load_daily_risk_state(now.date())
+        open_count = sum(
+            1 for t in app.state.store.list_paper_trades() if t.status == "open"
+        )
+        matching_runs = [
+            r
+            for r in app.state.store.list_backtest_runs()
+            if r["strategy"] == body.setup_type and r["tradingsymbol"] == sym_clean
+        ]
+        sample_size = matching_runs[0]["sample_size"] if matching_runs else None
+
+        ev = evaluate_setup(
+            exchange=ex_clean,
+            tradingsymbol=sym_clean,
+            bars=bars,
+            style=body.style,
+            setup_type=body.setup_type,
+            holding_period=body.holding_period,
+            lot_size=1,
+            freshness=freshness,
+            session_state=session_snap.state.value,
+            risk_config=cfg,
+            daily_risk_state=state,
+            open_positions_count=open_count,
+            costs=app.state.costs,
+            now=now,
+            backtest_sample_size=sample_size,
+        )
+        sid = app.state.store.save_trade_setup(ev, row.id)
+        return app.state.store.list_trade_setups(1)[0] | {"id": sid}
+
+    @app.get("/api/paper/trades")
+    def get_paper_trades():
+        trades = app.state.store.list_paper_trades()
+        quotes_map = app.state.store.load_quotes()
+        quotes_map.update(app.state.live_quotes)
+        out = []
+        for t in trades:
+            cur_q = quotes_map.get((t.exchange, t.tradingsymbol))
+            unr = compute_unrealized_pnl(t, cur_q.last_price if cur_q else None)
+            out.append(
+                {
+                    "id": t.id,
+                    "setup_id": t.setup_id,
+                    "exchange": t.exchange,
+                    "tradingsymbol": t.tradingsymbol,
+                    "style": t.style,
+                    "setup_type": t.setup_type,
+                    "status": t.status,
+                    "direction": t.direction,
+                    "quantity": t.quantity,
+                    "entry_price": str(t.entry_price),
+                    "exit_price": str(t.exit_price) if t.exit_price is not None else None,
+                    "stop_loss": str(t.stop_loss),
+                    "target": str(t.target) if t.target is not None else None,
+                    "opened_at": t.opened_at.isoformat(),
+                    "closed_at": t.closed_at.isoformat() if t.closed_at else None,
+                    "pnl_inr": str(t.pnl_inr) if t.pnl_inr is not None else None,
+                    "unrealized_pnl_inr": str(unr) if unr is not None else None,
+                    "charges_inr": str(t.charges_inr) if t.charges_inr is not None else None,
+                    "price_source": t.price_source,
+                }
+            )
+        return {
+            "trades": out,
+            "stats": compute_paper_stats(trades),
+        }
+
+    @app.post("/api/paper/trades")
+    def create_paper_trade(body: PaperOpenIn):
+        ex_clean = body.exchange.strip().upper()
+        sym_clean = body.tradingsymbol.strip().upper()
+        row = app.state.store.get(ex_clean, sym_clean)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Instrument not in dump")
+        now = datetime.now(IST)
+        session_snap = evaluate_session(now, app.state.calendar)
+        quote = app.state.live_quotes.get((ex_clean, sym_clean)) or app.state.store.load_quotes(
+            [(ex_clean, sym_clean)]
+        ).get((ex_clean, sym_clean))
+        if quote is None or quote.last_price is None:
+            raise HTTPException(status_code=400, detail="No live market price available")
+
+        freshness = classify(
+            now,
+            quote.exchange_timestamp,
+            session=session_snap,
+            kind="equity",
+            provider_connected=app.state.provider.status().connected,
+            source=quote.source,
+            stale_index_seconds=app.state.settings.stale_index_seconds,
+            stale_equity_seconds=app.state.settings.stale_equity_seconds,
+            unavailable_seconds=app.state.settings.unavailable_seconds,
+        )
+        cfg = app.state.store.load_risk_config()
+        state = app.state.store.load_daily_risk_state(now.date())
+        open_count = sum(
+            1 for t in app.state.store.list_paper_trades() if t.status == "open"
+        )
+        entry_px = Decimal(body.entry_price) if body.entry_price else quote.last_price
+        try:
+            trade = open_paper_trade(
+                trade_id=app.state.store.next_paper_trade_id(),
+                setup_id=body.setup_id,
+                instrument_id=row.id,
+                exchange=ex_clean,
+                tradingsymbol=sym_clean,
+                style=body.style,
+                setup_type=body.setup_type,
+                direction=body.direction,
+                quantity=body.quantity,
+                entry_price=entry_px,
+                stop_loss=Decimal(body.stop_loss),
+                target=Decimal(body.target) if body.target else None,
+                price_source=quote.source,
+                freshness=freshness,
+                risk_config=cfg,
+                daily_risk_state=state,
+                open_positions_count=open_count,
+                now=now,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        saved = app.state.store.save_paper_trade(trade)
+        return {"id": saved.id, "status": saved.status, "price_source": saved.price_source}
+
+    @app.post("/api/paper/trades/{trade_id}/close")
+    def close_paper_trade_route(trade_id: int, body: PaperCloseIn):
+        trade = app.state.store.get_paper_trade(trade_id)
+        if trade is None:
+            raise HTTPException(status_code=404, detail="Paper trade not found")
+        quote = app.state.live_quotes.get(
+            (trade.exchange, trade.tradingsymbol)
+        ) or app.state.store.load_quotes([(trade.exchange, trade.tradingsymbol)]).get(
+            (trade.exchange, trade.tradingsymbol)
+        )
+        exit_px = (
+            Decimal(body.exit_price)
+            if body.exit_price
+            else (quote.last_price if quote else None)
+        )
+        if exit_px is None:
+            raise HTTPException(status_code=400, detail="No exit price or live quote available")
+        now = datetime.now(IST)
+        cfg = app.state.store.load_risk_config()
+        state = app.state.store.load_daily_risk_state(now.date())
+        try:
+            closed, next_state = close_paper_trade(
+                trade,
+                exit_price=exit_px,
+                costs=app.state.costs,
+                risk_config=cfg,
+                daily_risk_state=state,
+                now=now,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        app.state.store.save_paper_trade(closed)
+        app.state.store.save_daily_risk_state(next_state)
+        return {
+            "id": closed.id,
+            "status": closed.status,
+            "pnl_inr": str(closed.pnl_inr),
+            "charges_inr": str(closed.charges_inr),
+            "risk_state": next_state.state,
+        }
+
+    @app.get("/api/journal")
+    def list_journal():
+        entries = app.state.store.list_journal_entries()
+        trades = app.state.store.list_paper_trades()
+        cfg = app.state.store.load_risk_config()
+        return {
+            "entries": [
+                {
+                    "id": e.id,
+                    "paper_trade_id": e.paper_trade_id,
+                    "session_date": e.session_date.isoformat(),
+                    "tradingsymbol": e.tradingsymbol,
+                    "strategy": e.strategy,
+                    "notes": e.notes,
+                    "market_conditions": e.market_conditions,
+                    "emotional_notes": e.emotional_notes,
+                    "created_at": e.created_at.isoformat(),
+                }
+                for e in entries
+            ],
+            "analytics": compute_journal_analytics(trades, entries, cfg),
+        }
+
+    @app.post("/api/journal")
+    def create_journal(body: JournalIn):
+        rec = app.state.store.add_journal_entry(
+            paper_trade_id=body.paper_trade_id,
+            session_date=datetime.now(IST).date(),
+            instrument_id=None,
+            tradingsymbol=body.tradingsymbol,
+            strategy=body.strategy,
+            notes=body.notes,
+            market_conditions=body.market_conditions,
+            emotional_notes=body.emotional_notes,
+        )
+        return {"id": rec.id, "session_date": rec.session_date.isoformat()}
+
+    @app.get("/api/backtests")
+    def get_backtests():
+        return {"runs": app.state.store.list_backtest_runs()}
+
+    @app.post("/api/backtests/run")
+    def run_backtest_route(body: BacktestRunIn):
+        ex_clean = body.exchange.strip().upper()
+        sym_clean = body.tradingsymbol.strip().upper()
+        row = app.state.store.get(ex_clean, sym_clean)
+        if row is None or row.instrument_token is None:
+            raise HTTPException(status_code=404, detail="Instrument not in dump")
+        now = datetime.now(IST)
+        bars = _load_or_build_candles(
+            app.state.store,
+            app.state.provider,
+            row.id,
+            row.instrument_token,
+            body.timeframe,
+            _default_start(now, body.timeframe),
+            now,
+        )
+        actions = app.state.store.list_corporate_actions(row.id)
+        adj_bars, basis = adjust_bars(bars, actions)
+        cfg = app.state.store.load_risk_config()
+        wf = run_walk_forward(
+            bars=adj_bars,
+            strategy=body.strategy,
+            style=body.style,
+            exchange=ex_clean,
+            tradingsymbol=sym_clean,
+            risk_config=cfg,
+            costs=app.state.costs,
+            min_sample_size=body.min_sample_size,
+            adjustment_basis=basis,
+        )
+        in_id = app.state.store.save_backtest_run(wf["in_sample"])
+        out_id = app.state.store.save_backtest_run(wf["out_of_sample"])
+        runs = app.state.store.list_backtest_runs(2)
+        return {"in_sample_id": in_id, "out_of_sample_id": out_id, "runs": runs}
+
+    @app.get("/api/scenarios")
+    def get_scenarios(
+        exchange: str = "NSE",
+        tradingsymbol: str = "NIFTY 50",
+        timeframe: str = "1d",
+        horizon_bars: int = 5,
+        min_sample_size: int = 30,
+    ):
+        ex_clean = exchange.strip().upper()
+        sym_clean = tradingsymbol.strip().upper()
+        row = app.state.store.get(ex_clean, sym_clean)
+        if row is None or row.instrument_token is None:
+            raise HTTPException(status_code=404, detail="Instrument not in dump")
+        now = datetime.now(IST)
+        bars = _load_or_build_candles(
+            app.state.store,
+            app.state.provider,
+            row.id,
+            row.instrument_token,
+            timeframe,
+            _default_start(now, timeframe),
+            now,
+        )
+        return compute_scenarios(
+            bars=bars,
+            exchange=ex_clean,
+            tradingsymbol=sym_clean,
+            horizon_bars=horizon_bars,
+            min_sample_size=min_sample_size,
+        )
+
+    @app.post("/api/corporate-actions")
+    def add_corporate_action(body: CorpActionIn):
+        from datetime import date as date_cls
+
+        ex_clean = body.exchange.strip().upper()
+        sym_clean = body.tradingsymbol.strip().upper()
+        row = app.state.store.get(ex_clean, sym_clean)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Instrument not in dump")
+        action = CorporateActionRecord(
+            instrument_id=row.id,
+            action_type=body.action_type,
+            ex_date=date_cls.fromisoformat(body.ex_date),
+            ratio_numerator=Decimal(body.ratio_numerator) if body.ratio_numerator else None,
+            ratio_denominator=Decimal(body.ratio_denominator) if body.ratio_denominator else None,
+            cash_amount=Decimal(body.cash_amount) if body.cash_amount else None,
+            source=body.source,
+        )
+        app.state.store.save_corporate_action(action)
+        return {"ok": True}
 
     @app.get("/auth/kite/login")
     def kite_login():
@@ -378,6 +1040,165 @@ def create_app(
     return app
 
 
+def _split_instrument(exchange: str, tradingsymbol: str, instrument: str) -> tuple[str, str]:
+    if instrument and ":" in instrument:
+        ex_part, sym_part = instrument.split(":", 1)
+    else:
+        ex_part, sym_part = exchange, tradingsymbol
+    return ex_part.strip().upper(), sym_part.strip().upper()
+
+
+def _default_start(end: datetime, timeframe: str) -> datetime:
+    if timeframe == "1mo":
+        return end - timedelta(days=1095)
+    if timeframe == "1w":
+        return end - timedelta(days=400)
+    if timeframe == "1d":
+        return end - timedelta(days=260)
+    if timeframe in {"1h", "4h"}:
+        return end - timedelta(days=20)
+    return end - timedelta(days=5)
+
+
+def _compute_analysis_payload(
+    app: FastAPI, exchange: str, tradingsymbol: str, timeframe: str
+) -> dict:
+    row = app.state.store.get(exchange, tradingsymbol)
+    now = datetime.now(IST)
+    session_snap = evaluate_session(now, app.state.calendar)
+    bars: list[Bar] = []
+    if row is not None and row.instrument_token is not None:
+        end = now
+        start = _default_start(end, timeframe)
+        bars = _load_or_build_candles(
+            app.state.store,
+            app.state.provider,
+            row.id,
+            row.instrument_token,
+            timeframe,
+            start,
+            end,
+        )
+
+    indicators = compute_indicators(bars)
+    structure = analyze_structure(bars)
+    overlays = compute_overlays(bars)
+    latest_quote = app.state.live_quotes.get((exchange, tradingsymbol))
+    if latest_quote is None:
+        latest_quote = app.state.store.load_quotes([(exchange, tradingsymbol)]).get(
+            (exchange, tradingsymbol)
+        )
+    source = latest_quote.source if latest_quote else (bars[-1].source if bars else None)
+    kind = "index" if any(
+        item.exchange == exchange and item.tradingsymbol == tradingsymbol
+        for item in resolve(app.state.store.symbol_map())
+    ) else "equity"
+    quote_ts = (
+        latest_quote.exchange_timestamp
+        if latest_quote
+        else (bars[-1].open_time if bars else None)
+    )
+    freshness = (
+        classify(
+            now,
+            quote_ts,
+            session=session_snap,
+            kind=kind,
+            provider_connected=app.state.provider.status().connected,
+            source=source or "unknown",
+            stale_index_seconds=app.state.settings.stale_index_seconds,
+            stale_equity_seconds=app.state.settings.stale_equity_seconds,
+            unavailable_seconds=app.state.settings.unavailable_seconds,
+        )
+        if bars or latest_quote
+        else "UNAVAILABLE"
+    )
+    if row is not None and bars:
+        app.state.store.save_indicator_snapshot(
+            row.id,
+            timeframe,
+            bars[-1].open_time,
+            "bundle",
+            {"timeframe": timeframe},
+            indicators,
+            source or "unknown",
+            freshness,
+        )
+    return {
+        "exchange": exchange,
+        "tradingsymbol": tradingsymbol,
+        "timeframe": timeframe,
+        "bar_count": len([b for b in bars if not b.is_gap]),
+        "as_of": bars[-1].open_time.isoformat() if bars else None,
+        "source": source,
+        "freshness": freshness,
+        "indicators": indicators,
+        "structure": asdict(structure),
+        "overlays": overlays,
+    }
+
+
+def _enriched_news(app: FastAPI, *, limit: int = 30) -> list[dict]:
+    now = datetime.now(UTC)
+    records = app.state.store.load_news_items(limit=limit)
+    stale_h = app.state.settings.news_stale_hours
+    breaking_h = app.state.news_config.breaking_max_hours
+    return [
+        enrich_news_item(
+            item,
+            now=now,
+            stale_after_hours=stale_h,
+            breaking_max_hours=breaking_h,
+        )
+        for item in records
+    ]
+
+
+def _build_ai_facts(app: FastAPI, exchange: str, tradingsymbol: str, timeframe: str) -> dict:
+    session_snap, cards, watch = dashboard_rows(
+        app.state.store,
+        app.state.provider,
+        app.state.settings,
+        app.state.calendar,
+        live_cache=app.state.live_quotes,
+    )
+    session_dict = {
+        "state": session_snap.state.value,
+        "label": session_snap.label,
+        "allows_live": session_snap.allows_live,
+        "calendar": app.state.calendar.source,
+    }
+    indices = [row for row in cards if row["role"] == "headline"]
+    sectors = compute_sector_performance([row for row in cards if row["role"] == "sector"])
+    breadth = compute_breadth_and_movers(watch)
+    analysis = _compute_analysis_payload(app, exchange, tradingsymbol, timeframe)
+    news_rows = _enriched_news(app, limit=12)
+    today = datetime.now(IST).date()
+    cfg = app.state.store.load_risk_config()
+    rstate = app.state.store.load_daily_risk_state(today)
+    return build_facts_document(
+        session=session_dict,
+        indices=indices,
+        sectors=sectors,
+        breadth=breadth,
+        analysis=analysis,
+        news_items=news_rows,
+        risk_summary={
+            "state": rstate.state,
+            "realized_loss_inr": str(rstate.realized_loss_inr),
+            "max_daily_loss_inr": str(cfg.max_daily_loss_inr),
+        },
+    )
+
+
+def _safe_llm_client(settings: Settings) -> LLMClient | None:
+    try:
+        return build_llm_client(settings)
+    except Exception as exc:
+        log.warning("LLM client unavailable: %s", exc)
+        return None
+
+
 def _load_or_build_candles(
     store: MemoryStore,
     provider,
@@ -390,7 +1211,7 @@ def _load_or_build_candles(
     cached = store.load_candles(instrument_id, timeframe, start, end)
     if cached:
         return cached
-    if timeframe in RESAMPLE_TIMEFRAMES:
+    if timeframe in INTRADAY_RESAMPLE:
         minute_bars = store.load_candles(instrument_id, "1m", start, end)
         if not minute_bars and provider.status().connected:
             raw_min = provider.historical(instrument_token, start, end, "minute")
@@ -399,6 +1220,18 @@ def _load_or_build_candles(
                 store.save_candles(instrument_id, "1m", minute_bars)
         if minute_bars:
             resampled = resample(minute_bars, timeframe)
+            if resampled:
+                store.save_candles(instrument_id, timeframe, resampled)
+            return resampled
+    if timeframe in DAILY_RESAMPLE:
+        daily_bars = store.load_candles(instrument_id, "1d", start, end)
+        if not daily_bars and provider.status().connected:
+            raw_day = provider.historical(instrument_token, start, end, "day")
+            daily_bars = _records_to_bars(raw_day)
+            if daily_bars:
+                store.save_candles(instrument_id, "1d", daily_bars)
+        if daily_bars:
+            resampled = resample(daily_bars, timeframe)
             if resampled:
                 store.save_candles(instrument_id, timeframe, resampled)
             return resampled

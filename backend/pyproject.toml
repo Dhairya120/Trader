@@ -23,14 +23,42 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["app", "providers", "market", "ingest", "tests"]
+src = [
+  "app",
+  "providers",
+  "market",
+  "ingest",
+  "indicators",
+  "news",
+  "ai",
+  "reports",
+  "risk",
+  "setups",
+  "paper",
+  "backtest",
+  "tests",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]
 
 [tool.setuptools.packages.find]
-include = ["app*", "providers*", "market*", "ingest*"]
+include = [
+  "app*",
+  "providers*",
+  "market*",
+  "ingest*",
+  "indicators*",
+  "news*",
+  "ai*",
+  "reports*",
+  "risk*",
+  "setups*",
+  "paper*",
+  "backtest*",
+]

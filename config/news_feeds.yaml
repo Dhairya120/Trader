@@ -1,0 +1,44 @@
+# Official and Permitted News Feeds (Phase 3)
+# Add reputable publisher RSS feeds only after checking their Terms of Service.
+# Never invent headlines when a feed fails or returns HTTP 403/429.
+
+stale_after_hours: 24
+breaking_max_hours: 2
+
+feeds:
+  - name: RBI Press Releases
+    url: https://rbi.org.in/pressreleases_rss.xml
+    source_tier: official
+    classification: FACT
+    enabled: true
+
+  - name: RBI Notifications
+    url: https://rbi.org.in/notifications_rss.xml
+    source_tier: official
+    classification: FACT
+    enabled: true
+
+  - name: SEBI RSS
+    url: https://www.sebi.gov.in/sebirss.xml
+    source_tier: official
+    classification: FACT
+    enabled: true
+
+  - name: PIB India
+    url: https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3
+    source_tier: official
+    classification: FACT
+    enabled: true
+
+  - name: NSE Corporate Announcements
+    url: https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml
+    source_tier: official
+    classification: FACT
+    enabled: true
+
+  - name: BSE Corporate Announcements
+    url: https://www.bseindia.com/data/xml/announcements.aspx
+    source_tier: official
+    classification: FACT
+    enabled: true
+

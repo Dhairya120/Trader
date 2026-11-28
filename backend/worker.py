@@ -1,4 +1,4 @@
-"""Scheduler process. Holiday sync, daily lockout reset, dump sync, and EOD reconcile.
+"""Scheduler process. Holiday sync, risk reset, dump sync, news sync, and EOD reconcile.
 
 The API process owns the browser WebSocket and KiteTicker socket.
 This process does not open a second Kite WebSocket.
@@ -16,6 +16,8 @@ from ingest.candles import Bar
 from ingest.resample import resample
 from market.holidays import load_calendar, sync_calendar_to_store
 from market.session import IST, SessionState, evaluate_session
+from news.feeds import load_news_config
+from news.ingest import fetch_news_feeds
 from providers.factory import build_provider
 
 log = logging.getLogger("worker")
@@ -35,10 +37,12 @@ def main() -> None:
         on_session_invalid=lambda: store.invalidate_session("kite"),
     )
     calendar = load_calendar(settings.holidays_path)
+    news_config = load_news_config(settings.news_feeds_path)
     last_risk_date: date | None = None
     last_holiday_date: date | None = None
     last_sync_date: date | None = None
     last_reconcile_date: date | None = None
+    last_news_fetch: datetime | None = None
 
     while True:
         now = datetime.now(IST)
@@ -61,6 +65,15 @@ def main() -> None:
             last_sync_date = today
             log.info("Instrument sync attempted at %s", now.isoformat())
 
+        if last_news_fetch is None or (now - last_news_fetch) >= timedelta(minutes=15):
+            try:
+                records, errors = fetch_news_feeds(news_config.feeds)
+                inserted = store.save_news_items(records)
+                log.info("News sync: inserted=%s errors=%s", inserted, len(errors))
+            except Exception:
+                log.exception("News sync failed")
+            last_news_fetch = now
+
         session_snap = evaluate_session(now, calendar)
         if (
             now.hour == 15
@@ -77,7 +90,7 @@ def main() -> None:
 def _reconcile(store, provider, now: datetime) -> None:
     """Reconcile today's 1m candles and daily history for the active dashboard universe."""
     start = now - timedelta(hours=8)
-    day_start = now - timedelta(days=120)
+    day_start = now - timedelta(days=260)
     subs = active_subscriptions(store)
     for token, (exchange, symbol) in subs.items():
         row = store.get(exchange, symbol)

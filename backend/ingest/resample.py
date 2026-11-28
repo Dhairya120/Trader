@@ -1,4 +1,4 @@
-"""Resample 1-minute bars. Buckets are anchored at 09:15 IST, not midnight.
+"""Resample 1-minute bars (and daily bars to 1w/1mo). Buckets anchor at 09:15 IST.
 
 4-hour bars are the session split 09:15–13:15 and 13:15–15:30, not a
 clock-aligned 4-hour bucket. A minute with no print stays a gap and is not
@@ -19,6 +19,11 @@ STEPS = {"3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60}
 
 def bucket_start(open_time: datetime, timeframe: str) -> datetime:
     ist = open_time.astimezone(IST)
+    if timeframe == "1w":
+        monday = ist.date() - timedelta(days=ist.weekday())
+        return datetime(monday.year, monday.month, monday.day, tzinfo=IST)
+    if timeframe == "1mo":
+        return datetime(ist.year, ist.month, 1, tzinfo=IST)
     anchor = ist.replace(hour=9, minute=15, second=0, microsecond=0)
     if timeframe == "4h":
         second = anchor.replace(hour=13, minute=15)
@@ -31,9 +36,9 @@ def bucket_start(open_time: datetime, timeframe: str) -> datetime:
 
 
 def resample(bars: list[Bar], timeframe: str) -> list[Bar]:
-    if timeframe == "1m":
+    if timeframe in {"1m", "1d"}:
         return list(bars)
-    if timeframe not in STEPS and timeframe != "4h":
+    if timeframe not in STEPS and timeframe not in {"4h", "1w", "1mo"}:
         raise ValueError(f"unsupported timeframe {timeframe}")
     groups: list[tuple[datetime, list[Bar]]] = []
     current_key: datetime | None = None

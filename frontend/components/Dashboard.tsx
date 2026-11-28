@@ -10,24 +10,35 @@ import {
   useState,
 } from "react";
 import PriceChart from "./PriceChart";
+import Phase45Panels from "./Phase45Panels";
 import {
+  type AiSummaryResponse,
+  type AnalysisPayload,
   API_URL,
   type Candle,
   type Freshness,
   type Health,
   type InstrumentMatch,
+  type MarketOverview,
+  type NewsPayload,
   type ProviderStatus,
   type Quote,
   type QuotePayload,
+  type TradeSetup,
   type WatchlistSummary,
 } from "../lib/types";
 
 const TIMEFRAMES = [
   { key: "1m", label: "1m" },
+  { key: "3m", label: "3m" },
   { key: "5m", label: "5m" },
   { key: "15m", label: "15m" },
+  { key: "30m", label: "30m" },
   { key: "1h", label: "1h" },
+  { key: "4h", label: "4h" },
   { key: "1d", label: "D" },
+  { key: "1w", label: "W" },
+  { key: "1mo", label: "M" },
 ] as const;
 
 type TimeframeKey = (typeof TIMEFRAMES)[number]["key"];
@@ -48,6 +59,22 @@ export default function Dashboard() {
   const [mode, setMode] = useState<"candle" | "line">("candle");
   const [candles, setCandles] = useState<Candle[]>([]);
   const [chartError, setChartError] = useState("");
+  const [analysis, setAnalysis] = useState<AnalysisPayload | null>(null);
+  const [overview, setOverview] = useState<MarketOverview | null>(null);
+  const [reportTab, setReportTab] = useState<"pre_market" | "closing">("pre_market");
+  const [news, setNews] = useState<NewsPayload | null>(null);
+  const [newsLoading, setNewsLoading] = useState(false);
+  const [aiResult, setAiResult] = useState<AiSummaryResponse | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [showFacts, setShowFacts] = useState(false);
+  const [activeSetup, setActiveSetup] = useState<TradeSetup | null>(null);
+  const [toggles, setToggles] = useState({
+    ema20: true,
+    ema50: false,
+    vwap: false,
+    bb: false,
+    sr: true,
+  });
   const [symbol, setSymbol] = useState("");
   const [exchange, setExchange] = useState("NSE");
   const [suggestions, setSuggestions] = useState<InstrumentMatch[]>([]);
@@ -93,15 +120,19 @@ export default function Dashboard() {
   }, []);
 
   const refreshListsAndQuotes = useCallback(async () => {
-    const [quotes, provider, life, lists] = await Promise.all([
+    const [quotes, provider, life, lists, mktOverview, newsBody] = await Promise.all([
       fetch(`${API_URL}/api/quotes`).then((res) => res.json()),
       fetch(`${API_URL}/api/provider/status`).then((res) => res.json()),
       fetch(`${API_URL}/health`).then((res) => res.json()),
       fetch(`${API_URL}/api/watchlists`).then((res) => res.json()),
+      fetch(`${API_URL}/api/market/overview`).then((res) => res.json()),
+      fetch(`${API_URL}/api/news`).then((res) => res.json()),
     ]);
     apply(quotes as QuotePayload);
     setStatus(provider as ProviderStatus);
     setHealth(life as Health);
+    setOverview(mktOverview as MarketOverview);
+    setNews(newsBody as NewsPayload);
     const parsedLists = lists as WatchlistSummary[];
     setWatchlists(parsedLists);
     setActiveWatchlistId((prev) =>
@@ -190,6 +221,14 @@ export default function Dashboard() {
       .catch(() => {
         if (!controller.signal.aborted) setChartError("Candle request failed.");
       });
+
+    fetch(`${API_URL}/api/analysis?${params}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: AnalysisPayload | null) => {
+        if (body) setAnalysis(body);
+      })
+      .catch(() => undefined);
+
     return () => controller.abort();
   }, [selected, timeframe]);
 
@@ -331,6 +370,40 @@ export default function Dashboard() {
     await refreshListsAndQuotes();
   }
 
+  async function refreshNewsFeeds() {
+    setNewsLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/news/refresh`, { method: "POST" });
+      if (res.ok) {
+        const body = (await res.json()) as NewsPayload;
+        setNews(body);
+      }
+    } finally {
+      setNewsLoading(false);
+    }
+  }
+
+  async function runAiSummary() {
+    setAiLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/ai/summary`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          exchange: selected?.exchange ?? "NSE",
+          tradingsymbol: selected?.tradingsymbol ?? "NIFTY 50",
+          timeframe,
+        }),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as AiSummaryResponse;
+        setAiResult(body);
+      }
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
   function onWatchKey(event: KeyboardEvent<HTMLDivElement>) {
     if (!visibleWatchlist.length || !selected) return;
     const index = visibleWatchlist.findIndex(
@@ -353,6 +426,7 @@ export default function Dashboard() {
   const selectedEffective = selected
     ? effectiveRow(selected, selected.role === "watch" ? "equity" : "index")
     : null;
+  const activeReport = overview?.reports[reportTab];
 
   return (
     <main className="min-h-screen bg-ink">
@@ -430,7 +504,7 @@ export default function Dashboard() {
         ))}
       </section>
 
-      <section className="grid gap-3 px-4 pb-6 lg:grid-cols-[340px_1fr]">
+      <section className="grid gap-3 px-4 pb-4 lg:grid-cols-[340px_1fr]">
         <div className="border border-line bg-panel" tabIndex={0} onKeyDown={onWatchKey}>
           <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
             <span className="text-xs uppercase tracking-wide text-muted">Watchlist</span>
@@ -559,7 +633,7 @@ export default function Dashboard() {
                 {stamp(selectedEffective.exchange_timestamp)} IST
               </span>
             ) : null}
-            <div className="ml-auto flex gap-1">
+            <div className="ml-auto flex flex-wrap gap-1">
               {TIMEFRAMES.map((item) => (
                 <button
                   key={item.key}
@@ -581,6 +655,21 @@ export default function Dashboard() {
               </button>
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1 text-xs text-muted">
+            <span>Overlays:</span>
+            {(["ema20", "ema50", "vwap", "bb", "sr"] as const).map((key) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setToggles((prev) => ({ ...prev, [key]: !prev[key] }))}
+                className={`border px-1.5 py-0.5 uppercase ${
+                  toggles[key] ? "border-white text-white" : "border-line text-muted"
+                }`}
+              >
+                {key}
+              </button>
+            ))}
+          </div>
           {chartError ? <p className="px-3 py-2 text-sm text-muted">{chartError}</p> : null}
           {candles.some((bar) => bar.has_gap) ? (
             <p className="px-3 pt-2 text-xs text-amber-300">
@@ -590,9 +679,287 @@ export default function Dashboard() {
           {candles.every((bar) => bar.volume === null) && candles.length > 0 ? (
             <p className="px-3 pt-2 text-xs text-muted">Volume unavailable on this series.</p>
           ) : null}
-          <PriceChart candles={candles} mode={mode} />
+          <PriceChart
+            candles={candles}
+            mode={mode}
+            overlays={analysis?.overlays}
+            srZones={[
+              ...(analysis?.structure.support_zones ?? []),
+              ...(analysis?.structure.resistance_zones ?? []),
+            ]}
+            toggles={toggles}
+            activeSetup={activeSetup}
+          />
         </div>
       </section>
+
+      <section className="grid gap-3 px-4 pb-6 lg:grid-cols-2">
+        <div className="border border-line bg-panel p-3">
+          <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+            <strong className="text-xs uppercase tracking-wide text-muted">
+              Technical Analysis ({analysis?.tradingsymbol ?? "—"} · {timeframe})
+            </strong>
+            <div className="flex items-center gap-2 text-xs text-muted">
+              <span>{analysis ? `${analysis.bar_count} bars` : "—"}</span>
+              <FreshnessBadge freshness={analysis?.freshness ?? "UNAVAILABLE"} />
+            </div>
+          </div>
+          {analysis ? (
+            <div className="mt-3 space-y-3 text-xs">
+              <div className="flex flex-wrap gap-2">
+                <span className="border border-line px-2 py-0.5">
+                  Trend: <strong>{analysis.structure.trend}</strong> (
+                  {analysis.structure.structure_label})
+                </span>
+                <span className="border border-line px-2 py-0.5">
+                  Vol spike:{" "}
+                  {analysis.structure.volume_spike.status === "ok"
+                    ? analysis.structure.volume_spike.is_spike
+                      ? `YES (${analysis.structure.volume_spike.ratio}x)`
+                      : `No (${analysis.structure.volume_spike.ratio}x)`
+                    : "insufficient data"}
+                </span>
+                <span className="border border-line px-2 py-0.5">
+                  Volatility:{" "}
+                  {analysis.structure.volatility.status === "ok"
+                    ? analysis.structure.volatility.is_unusual
+                      ? `Unusual (${analysis.structure.volatility.ratio}x ATR)`
+                      : `Normal (${analysis.structure.volatility.ratio}x ATR)`
+                    : "insufficient data"}
+                </span>
+              </div>
+              {analysis.structure.signals.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {analysis.structure.signals.map((sig, i) => (
+                    <span
+                      key={`${sig.kind}-${i}`}
+                      className={`border px-2 py-0.5 ${
+                        sig.direction === "bullish"
+                          ? "border-up text-up"
+                          : "border-down text-down"
+                      }`}
+                    >
+                      {sig.kind} ({sig.direction}
+                      {sig.level ? ` @ ${sig.level}` : ""})
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {Object.entries(analysis.indicators).map(([key, ind]) => (
+                  <div key={key} className="border border-line bg-ink p-2">
+                    <div className="text-[11px] text-muted">{ind.name}</div>
+                    <div className="num text-sm">
+                      {ind.status !== "ok"
+                        ? "insufficient data"
+                        : ind.upper && ind.lower
+                          ? `${ind.lower}–${ind.upper}`
+                          : ind.k && ind.d
+                            ? `K ${ind.k} / D ${ind.d}`
+                            : ind.levels
+                              ? `${ind.trend} (${ind.levels["0.618"]})`
+                              : `${ind.value ?? "—"}${ind.direction ? ` (${ind.direction})` : ""}`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="mt-3 text-xs text-muted">Select an instrument to compute indicators.</p>
+          )}
+        </div>
+
+        <div className="border border-line bg-panel p-3">
+          <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+            <strong className="text-xs uppercase tracking-wide text-muted">
+              Market Breadth, Flows & Reports
+            </strong>
+            <div className="flex gap-1 text-xs">
+              {(["pre_market", "closing"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setReportTab(tab)}
+                  className={`px-2 py-0.5 ${reportTab === tab ? "bg-ink text-white" : "text-muted"}`}
+                >
+                  {tab === "pre_market" ? "Pre-market" : "Closing"}
+                </button>
+              ))}
+            </div>
+          </div>
+          {overview ? (
+            <div className="mt-3 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="border border-line bg-ink p-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted">Breadth (Subscribed)</span>
+                    <FreshnessBadge
+                      freshness={overview.breadth.status === "OK" ? "LIVE" : "UNAVAILABLE"}
+                    />
+                  </div>
+                  <div className="mt-1">
+                    {overview.breadth.status === "OK"
+                      ? `Adv ${overview.breadth.advances} / Dec ${overview.breadth.declines} (A/D ${overview.breadth.ad_ratio})`
+                      : overview.breadth.reason}
+                  </div>
+                </div>
+                <div className="border border-line bg-ink p-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted">FII/DII & Global</span>
+                    <FreshnessBadge freshness="UNAVAILABLE" />
+                  </div>
+                  <div className="mt-1 text-muted">
+                    FII/DII: {overview.external.fii_dii.status} · Global:{" "}
+                    {overview.external.global_markets.status}
+                  </div>
+                </div>
+              </div>
+              {activeReport ? (
+                <div className="border border-line bg-ink p-2">
+                  <div className="flex items-center justify-between">
+                    <strong>{activeReport.title}</strong>
+                    <span className="text-muted">{activeReport.session_state}</span>
+                  </div>
+                  <p className="mt-1 text-muted">
+                    Breadth: {activeReport.breadth_summary} · Top sector:{" "}
+                    {activeReport.sector_leaders.top
+                      ? `${activeReport.sector_leaders.top.label} (${activeReport.sector_leaders.top.change_pct ?? "—"}%)`
+                      : "—"}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="border border-line bg-panel p-3">
+          <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+            <strong className="text-xs uppercase tracking-wide text-muted">
+              Official News & Announcements
+            </strong>
+            <button
+              type="button"
+              disabled={newsLoading}
+              onClick={() => void refreshNewsFeeds()}
+              className="border border-line px-2 py-0.5 text-xs hover:border-white"
+            >
+              {newsLoading ? "Refreshing..." : "Refresh feeds"}
+            </button>
+          </div>
+          {news?.feed_errors.length ? (
+            <p className="mt-2 text-xs text-amber-300">
+              {news.feed_errors.length} feed(s) failed to respond (no items fabricated).
+            </p>
+          ) : null}
+          <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto text-xs">
+            {(news?.items ?? []).map((item) => (
+              <li key={item.url} className="border border-line bg-ink p-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`border px-1 py-0.5 text-[10px] ${
+                      item.classification === "FACT"
+                        ? "border-up text-up"
+                        : "border-amber-300 text-amber-300"
+                    }`}
+                  >
+                    {item.classification}
+                  </span>
+                  <span className="text-muted">{item.source}</span>
+                  <span className="text-muted">· {item.age_hours}h ago</span>
+                  {item.is_stale ? (
+                    <span className="text-amber-300">STALE (&gt;{news?.stale_after_hours}h)</span>
+                  ) : null}
+                </div>
+                <a
+                  href={item.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 block underline-offset-2 hover:underline"
+                >
+                  {item.title}
+                </a>
+              </li>
+            ))}
+            {(news?.items ?? []).length === 0 ? (
+              <li className="text-muted">No cached news yet. Click Refresh feeds to pull RSS.</li>
+            ) : null}
+          </ul>
+        </div>
+
+        <div className="border border-line bg-panel p-3">
+          <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+            <strong className="text-xs uppercase tracking-wide text-muted">
+              AI Grounded Market Summary
+            </strong>
+            <div className="flex gap-2">
+              {aiResult?.facts ? (
+                <button
+                  type="button"
+                  onClick={() => setShowFacts((prev) => !prev)}
+                  className="border border-line px-2 py-0.5 text-xs text-muted"
+                >
+                  {showFacts ? "Hide facts" : "Facts JSON"}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={aiLoading}
+                onClick={() => void runAiSummary()}
+                className="border border-line px-2 py-0.5 text-xs hover:border-white"
+              >
+                {aiLoading ? "Analyzing..." : "Explain facts"}
+              </button>
+            </div>
+          </div>
+          {aiResult ? (
+            <div className="mt-3 space-y-2 text-xs">
+              <div className="flex items-center gap-2">
+                <FreshnessBadge
+                  freshness={aiResult.status === "OK" ? "LIVE" : "UNAVAILABLE"}
+                />
+                <span className="text-muted">
+                  {aiResult.provider ? `${aiResult.provider}:${aiResult.model}` : "No LLM active"}
+                </span>
+              </div>
+              {aiResult.reason ? <p className="text-amber-300">{aiResult.reason}</p> : null}
+              {aiResult.output ? (
+                <div className="space-y-2 border border-line bg-ink p-2">
+                  <p>{aiResult.output.summary}</p>
+                  <ul className="space-y-1">
+                    {aiResult.output.reasons.map((r, i) => (
+                      <li key={`${r.fact_id}-${i}`}>
+                        <span className="border border-line px-1 text-[10px] text-muted">
+                          {r.fact_id}
+                        </span>{" "}
+                        {r.text}
+                      </li>
+                    ))}
+                  </ul>
+                  {aiResult.output.missing_or_stale_notice ? (
+                    <p className="text-amber-300">{aiResult.output.missing_or_stale_notice}</p>
+                  ) : null}
+                </div>
+              ) : null}
+              {showFacts ? (
+                <pre className="max-h-48 overflow-auto border border-line bg-ink p-2 text-[11px] text-muted">
+                  {JSON.stringify(aiResult.facts, null, 2)}
+                </pre>
+              ) : null}
+            </div>
+          ) : (
+            <p className="mt-3 text-xs text-muted">
+              Click Explain facts to build a precomputed Facts JSON and run numeric-guarded LLM
+              explanation (requires an LLM configured in backend .env).
+            </p>
+          )}
+        </div>
+      </section>
+
+      <Phase45Panels
+        selected={selectedEffective}
+        timeframe={timeframe}
+        onSelectSetup={setActiveSetup}
+      />
     </main>
   );
 }

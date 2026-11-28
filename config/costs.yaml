@@ -1,30 +1,38 @@
-# Charge rates are intentionally empty.
-# The risk engine (Phase 4) must refuse to size a position until verified_on
-# is set from the current official schedules. Do not fill these from memory.
+# Verified against https://zerodha.com/charges on 2026-11-28.
+# See docs/integrations/costs.md for source citations and component breakdown.
 
-verified_on: null
+verified_on: "2026-11-28"
 max_age_days: 180
-source_url: ""
-notes: "Unset until docs/integrations/costs.md cites the current schedules."
+source_url: "https://zerodha.com/charges"
+notes: "Zerodha equity delivery & intraday schedule verified 2026-11-28; slippage & liquidity are modeling assumptions."
 
 brokerage:
-  model: flat_inr
-  per_order_inr: null
-  pct: null
+  delivery_pct: 0
+  delivery_cap_inr: 0
+  intraday_pct: 0.03
+  intraday_cap_inr: 20
 
 stt:
-  delivery_sell_pct: null
-  intraday_sell_pct: null
+  delivery_buy_pct: 0.1
+  delivery_sell_pct: 0.1
+  intraday_buy_pct: 0
+  intraday_sell_pct: 0.025
 
-exchange_txn_pct: null
-sebi_pct: null
-gst_pct_on_taxable_charges: null
+exchange_txn_pct:
+  NSE: 0.00297
+  BSE: 0.00375
+
+sebi_pct: 0.0001
+gst_pct_on_taxable_charges: 18
+
 stamp_duty:
-  delivery_buy_pct: null
-  intraday_pct: null
+  delivery_buy_pct: 0.015
+  intraday_buy_pct: 0.003
+
+dp_charge_delivery_sell_inr: 13
 
 slippage:
-  bps: null
+  bps: 5
 
 liquidity:
-  max_fraction_of_avg_volume: null
+  max_fraction_of_avg_volume: 0.01

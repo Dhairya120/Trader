@@ -6,8 +6,16 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 
+from backtest.adjustments import CorporateActionRecord
+from backtest.engine import BacktestResult
 from ingest.candles import Bar
+from market.session import IST
+from news.ingest import NewsItemRecord
+from paper.blotter import PaperTradeRecord
+from paper.journal import JournalEntryRecord
 from providers.base import InstrumentRecord, QuoteRecord
+from risk.lockout import DailyRiskState
+from setups.engine import RiskConfigData, SetupEvaluation
 
 
 @dataclass
@@ -50,6 +58,19 @@ class MemoryStore:
         self.calendar_days: dict[date, tuple] = {}
         self.holiday_fetch_state: tuple | None = None
         self.daily_risk_dates: set[date] = set()
+        self.indicator_snapshots: list[dict] = []
+        self.news_items: dict[tuple[str, str], NewsItemRecord] = {}
+        self.risk_config = RiskConfigData()
+        self.daily_risk_states: dict[date, DailyRiskState] = {}
+        self.trade_setups: list[dict] = []
+        self._next_setup_id = 1
+        self.paper_trades: dict[int, PaperTradeRecord] = {}
+        self._next_paper_id = 1
+        self.journal_entries: list[JournalEntryRecord] = []
+        self._next_journal_id = 1
+        self.backtest_runs: list[dict] = []
+        self._next_backtest_id = 1
+        self.corporate_actions: dict[int, list[CorporateActionRecord]] = {}
         self.ensure_watchlist()
 
     def upsert_instruments(self, records: list[InstrumentRecord]) -> None:
@@ -247,6 +268,202 @@ class MemoryStore:
 
     def ensure_daily_risk_state(self, session_date: date) -> None:
         self.daily_risk_dates.add(session_date)
+
+    def save_indicator_snapshot(
+        self,
+        instrument_id: int,
+        timeframe: str,
+        as_of: datetime,
+        name: str,
+        params: dict,
+        values: dict,
+        source: str,
+        freshness: str,
+    ) -> None:
+        self.indicator_snapshots.append(
+            {
+                "instrument_id": instrument_id,
+                "timeframe": timeframe,
+                "as_of": as_of,
+                "name": name,
+                "params": params,
+                "values": values,
+                "source": source,
+                "freshness": freshness,
+            }
+        )
+        if len(self.indicator_snapshots) > 2000:
+            self.indicator_snapshots = self.indicator_snapshots[-2000:]
+
+    def save_news_items(self, items: list[NewsItemRecord]) -> int:
+        existing_hashes = {item.content_hash for item in self.news_items.values()}
+        inserted = 0
+        for item in items:
+            key = (item.source, item.url)
+            if key in self.news_items or item.content_hash in existing_hashes:
+                continue
+            self.news_items[key] = item
+            existing_hashes.add(item.content_hash)
+            inserted += 1
+        return inserted
+
+    def load_news_items(self, limit: int = 50) -> list[NewsItemRecord]:
+        ordered = sorted(
+            self.news_items.values(),
+            key=lambda item: item.published_at,
+            reverse=True,
+        )
+        return ordered[:limit]
+
+    def load_risk_config(self) -> RiskConfigData:
+        return self.risk_config
+
+    def save_risk_config(
+        self, config: RiskConfigData, *, costs_verified_on: date | None = None
+    ) -> RiskConfigData:
+        del costs_verified_on
+        self.risk_config = config
+        return config
+
+    def load_daily_risk_state(self, session_date: date) -> DailyRiskState:
+        if session_date not in self.daily_risk_states:
+            self.daily_risk_states[session_date] = DailyRiskState(session_date=session_date)
+        return self.daily_risk_states[session_date]
+
+    def save_daily_risk_state(self, state: DailyRiskState) -> None:
+        self.daily_risk_states[state.session_date] = state
+
+    def save_trade_setup(self, setup: SetupEvaluation, instrument_id: int) -> int:
+        sid = self._next_setup_id
+        self._next_setup_id += 1
+        row = {
+            "id": sid,
+            "instrument_id": instrument_id,
+            "exchange": setup.exchange,
+            "tradingsymbol": setup.tradingsymbol,
+            "style": setup.style,
+            "setup_type": setup.setup_type,
+            "status": setup.status,
+            "no_trade_reason": setup.no_trade_reason,
+            "direction": setup.direction,
+            "entry_low": str(setup.entry_low) if setup.entry_low is not None else None,
+            "entry_high": str(setup.entry_high) if setup.entry_high is not None else None,
+            "stop_loss": str(setup.stop_loss) if setup.stop_loss is not None else None,
+            "target_1": str(setup.target_1) if setup.target_1 is not None else None,
+            "target_2": str(setup.target_2) if setup.target_2 is not None else None,
+            "target_3": str(setup.target_3) if setup.target_3 is not None else None,
+            "reward_risk": str(setup.reward_risk) if setup.reward_risk is not None else None,
+            "quantity": setup.quantity,
+            "max_loss_inr": str(setup.max_loss_inr) if setup.max_loss_inr is not None else None,
+            "holding_period": setup.holding_period,
+            "confidence_note": setup.confidence_note,
+            "supporting_indicators": setup.supporting_indicators,
+            "invalidation": setup.invalidation,
+            "gap_risk": setup.gap_risk,
+            "facts": setup.facts,
+            "data_freshness": setup.data_freshness,
+            "analysis_at": setup.analysis_at.isoformat(),
+            "backtest_sample_size": setup.backtest_sample_size,
+        }
+        self.trade_setups.insert(0, row)
+        self.trade_setups = self.trade_setups[:100]
+        return sid
+
+    def list_trade_setups(self, limit: int = 20) -> list[dict]:
+        return self.trade_setups[:limit]
+
+    def next_paper_trade_id(self) -> int:
+        pid = self._next_paper_id
+        self._next_paper_id += 1
+        return pid
+
+    def save_paper_trade(self, trade: PaperTradeRecord) -> PaperTradeRecord:
+        self.paper_trades[trade.id] = trade
+        return trade
+
+    def get_paper_trade(self, trade_id: int) -> PaperTradeRecord | None:
+        return self.paper_trades.get(trade_id)
+
+    def list_paper_trades(self) -> list[PaperTradeRecord]:
+        return sorted(self.paper_trades.values(), key=lambda t: t.opened_at, reverse=True)
+
+    def add_journal_entry(
+        self,
+        *,
+        paper_trade_id: int | None,
+        session_date: date,
+        instrument_id: int | None,
+        tradingsymbol: str | None,
+        strategy: str | None,
+        notes: str | None,
+        market_conditions: str | None,
+        emotional_notes: str | None,
+    ) -> JournalEntryRecord:
+        jid = self._next_journal_id
+        self._next_journal_id += 1
+        rec = JournalEntryRecord(
+            id=jid,
+            paper_trade_id=paper_trade_id,
+            session_date=session_date,
+            instrument_id=instrument_id,
+            tradingsymbol=tradingsymbol,
+            strategy=strategy,
+            notes=notes,
+            market_conditions=market_conditions,
+            emotional_notes=emotional_notes,
+            created_at=datetime.now(IST),
+        )
+        self.journal_entries.insert(0, rec)
+        return rec
+
+    def list_journal_entries(self, limit: int = 50) -> list[JournalEntryRecord]:
+        return self.journal_entries[:limit]
+
+    def save_backtest_run(self, res: BacktestResult) -> int:
+        bid = self._next_backtest_id
+        self._next_backtest_id += 1
+        row = {
+            "id": bid,
+            "strategy": res.strategy,
+            "style": res.style,
+            "exchange": res.exchange,
+            "tradingsymbol": res.tradingsymbol,
+            "in_sample": res.in_sample,
+            "sample_size": res.sample_size,
+            "min_sample_size": res.min_sample_size,
+            "verdict": res.verdict,
+            "profitable_claim_allowed": res.profitable_claim_allowed,
+            "win_rate": str(res.win_rate) if res.win_rate is not None else None,
+            "avg_win": str(res.avg_win) if res.avg_win is not None else None,
+            "avg_loss": str(res.avg_loss) if res.avg_loss is not None else None,
+            "profit_factor": str(res.profit_factor) if res.profit_factor is not None else None,
+            "max_drawdown": str(res.max_drawdown),
+            "sharpe": str(res.sharpe) if res.sharpe is not None else None,
+            "net_profit": str(res.net_profit),
+            "adjustment_basis": res.adjustment_basis,
+            "adjustment_warning": res.adjustment_warning,
+            "costs_verified_on": res.costs_verified_on,
+            "regime_stats": res.regime_stats,
+        }
+        self.backtest_runs.insert(0, row)
+        self.backtest_runs = self.backtest_runs[:50]
+        return bid
+
+    def list_backtest_runs(self, limit: int = 20) -> list[dict]:
+        return self.backtest_runs[:limit]
+
+    def save_corporate_action(self, action: CorporateActionRecord) -> None:
+        rows = self.corporate_actions.setdefault(action.instrument_id, [])
+        rows = [
+            r
+            for r in rows
+            if not (r.action_type == action.action_type and r.ex_date == action.ex_date)
+        ]
+        rows.append(action)
+        self.corporate_actions[action.instrument_id] = rows
+
+    def list_corporate_actions(self, instrument_id: int) -> list[CorporateActionRecord]:
+        return list(self.corporate_actions.get(instrument_id, []))
 
 
 class PostgresStore(MemoryStore):
@@ -706,3 +923,425 @@ class PostgresStore(MemoryStore):
             """,
             (session_date,),
         )
+
+    def save_indicator_snapshot(
+        self,
+        instrument_id: int,
+        timeframe: str,
+        as_of: datetime,
+        name: str,
+        params: dict,
+        values: dict,
+        source: str,
+        freshness: str,
+    ) -> None:
+        import json
+
+        self.conn.execute(
+            """
+            INSERT INTO indicator_snapshots (
+              instrument_id, timeframe, as_of, name, params, values, source, freshness
+            )
+            VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s)
+            ON CONFLICT (instrument_id, timeframe, as_of, name, params) DO UPDATE SET
+              values = EXCLUDED.values,
+              source = EXCLUDED.source,
+              freshness = EXCLUDED.freshness
+            """,
+            (
+                instrument_id,
+                timeframe,
+                as_of,
+                name,
+                json.dumps(params),
+                json.dumps(values),
+                source,
+                freshness,
+            ),
+        )
+        super().save_indicator_snapshot(
+            instrument_id, timeframe, as_of, name, params, values, source, freshness
+        )
+
+    def save_news_items(self, items: list[NewsItemRecord]) -> int:
+        if not items:
+            return 0
+        existing = {
+            row["content_hash"]
+            for row in self.conn.execute("SELECT content_hash FROM news_items").fetchall()
+        }
+        inserted = 0
+        for item in items:
+            if item.content_hash in existing:
+                continue
+            cur = self.conn.execute(
+                """
+                INSERT INTO news_items (
+                  source, source_tier, classification, url, title, body,
+                  published_at, fetched_at, content_hash
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (source, url) DO NOTHING
+                """,
+                (
+                    item.source,
+                    item.source_tier,
+                    item.classification,
+                    item.url,
+                    item.title,
+                    item.body,
+                    item.published_at,
+                    item.fetched_at,
+                    item.content_hash,
+                ),
+            )
+            if cur.rowcount:
+                inserted += 1
+                existing.add(item.content_hash)
+        super().save_news_items(items)
+        return inserted
+
+    def load_news_items(self, limit: int = 50) -> list[NewsItemRecord]:
+        rows = self.conn.execute(
+            """
+            SELECT source, source_tier, classification, url, title, body,
+                   published_at, fetched_at, content_hash
+            FROM news_items
+            ORDER BY published_at DESC
+            LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+        return [
+            NewsItemRecord(
+                source=row["source"],
+                source_tier=row["source_tier"],
+                classification=row["classification"],
+                url=row["url"],
+                title=row["title"],
+                body=row["body"],
+                published_at=row["published_at"],
+                fetched_at=row["fetched_at"],
+                content_hash=row["content_hash"],
+            )
+            for row in rows
+        ]
+
+    def load_risk_config(self) -> RiskConfigData:
+        row = self.conn.execute(
+            "SELECT capital, risk_per_trade_pct, risk_per_trade_inr, max_daily_loss_inr, "
+            "max_trades_per_day, max_open_positions, min_reward_risk, style "
+            "FROM risk_config WHERE id = 1"
+        ).fetchone()
+        if row is None:
+            return self.risk_config
+        return RiskConfigData(
+            capital=row["capital"],
+            risk_per_trade_pct=row["risk_per_trade_pct"],
+            risk_per_trade_inr=row["risk_per_trade_inr"],
+            max_daily_loss_inr=row["max_daily_loss_inr"],
+            max_trades_per_day=row["max_trades_per_day"],
+            max_open_positions=row["max_open_positions"],
+            min_reward_risk=row["min_reward_risk"],
+            style=row["style"],
+            preferred_mode=self.risk_config.preferred_mode,
+            loss_measure=self.risk_config.loss_measure,
+        )
+
+    def save_risk_config(
+        self, config: RiskConfigData, *, costs_verified_on: date | None = None
+    ) -> RiskConfigData:
+        self.conn.execute(
+            """
+            INSERT INTO risk_config (
+              id, capital, risk_per_trade_pct, risk_per_trade_inr, max_daily_loss_inr,
+              max_trades_per_day, max_open_positions, min_reward_risk, style, costs_verified_on
+            )
+            VALUES (1, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET
+              capital = EXCLUDED.capital,
+              risk_per_trade_pct = EXCLUDED.risk_per_trade_pct,
+              risk_per_trade_inr = EXCLUDED.risk_per_trade_inr,
+              max_daily_loss_inr = EXCLUDED.max_daily_loss_inr,
+              max_trades_per_day = EXCLUDED.max_trades_per_day,
+              max_open_positions = EXCLUDED.max_open_positions,
+              min_reward_risk = EXCLUDED.min_reward_risk,
+              style = EXCLUDED.style,
+              costs_verified_on = EXCLUDED.costs_verified_on,
+              updated_at = now()
+            """,
+            (
+                config.capital,
+                config.risk_per_trade_pct,
+                config.risk_per_trade_inr,
+                config.max_daily_loss_inr,
+                config.max_trades_per_day,
+                config.max_open_positions,
+                config.min_reward_risk,
+                config.style,
+                costs_verified_on,
+            ),
+        )
+        return super().save_risk_config(config, costs_verified_on=costs_verified_on)
+
+    def load_daily_risk_state(self, session_date: date) -> DailyRiskState:
+        row = self.conn.execute(
+            "SELECT session_date, realized_loss_inr, state, locked_at, reason "
+            "FROM daily_risk_state WHERE session_date = %s",
+            (session_date,),
+        ).fetchone()
+        cnt = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM paper_trades "
+            "WHERE status = 'closed' AND (closed_at AT TIME ZONE 'Asia/Kolkata')::date = %s",
+            (session_date,),
+        ).fetchone()
+        closed_n = int(cnt["n"]) if cnt else 0
+        if row is None:
+            return DailyRiskState(session_date=session_date, closed_trades_count=closed_n)
+        return DailyRiskState(
+            session_date=row["session_date"],
+            realized_loss_inr=row["realized_loss_inr"],
+            closed_trades_count=closed_n,
+            state=row["state"],
+            locked_at=row["locked_at"],
+            reason=row["reason"],
+        )
+
+    def save_daily_risk_state(self, state: DailyRiskState) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO daily_risk_state (session_date, realized_loss_inr, state, locked_at, reason)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (session_date) DO UPDATE SET
+              realized_loss_inr = EXCLUDED.realized_loss_inr,
+              state = EXCLUDED.state,
+              locked_at = EXCLUDED.locked_at,
+              reason = EXCLUDED.reason
+            """,
+            (
+                state.session_date,
+                state.realized_loss_inr,
+                state.state,
+                state.locked_at,
+                state.reason,
+            ),
+        )
+        super().save_daily_risk_state(state)
+
+    def save_trade_setup(self, setup: SetupEvaluation, instrument_id: int) -> int:
+        import json
+
+        row = self.conn.execute(
+            """
+            INSERT INTO trade_setups (
+              instrument_id, style, setup_type, status, no_trade_reason, direction,
+              entry_low, entry_high, stop_loss, target_1, target_2, target_3,
+              reward_risk, quantity, max_loss_inr, holding_period, confidence_note,
+              invalidation, facts, data_freshness, analysis_at, backtest_sample_size
+            )
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s)
+            RETURNING id
+            """,
+            (
+                instrument_id,
+                setup.style,
+                setup.setup_type,
+                setup.status,
+                setup.no_trade_reason,
+                setup.direction,
+                setup.entry_low,
+                setup.entry_high,
+                setup.stop_loss,
+                setup.target_1,
+                setup.target_2,
+                setup.target_3,
+                setup.reward_risk,
+                setup.quantity,
+                setup.max_loss_inr,
+                setup.holding_period,
+                setup.confidence_note,
+                setup.invalidation,
+                json.dumps(setup.facts),
+                setup.data_freshness,
+                setup.analysis_at,
+                setup.backtest_sample_size,
+            ),
+        ).fetchone()
+        super().save_trade_setup(setup, instrument_id)
+        return int(row["id"])
+
+    def save_corporate_action(self, action: CorporateActionRecord) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO corporate_actions (
+              instrument_id, action_type, ex_date, ratio_numerator,
+              ratio_denominator, cash_amount, source
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (instrument_id, action_type, ex_date) DO UPDATE SET
+              ratio_numerator = EXCLUDED.ratio_numerator,
+              ratio_denominator = EXCLUDED.ratio_denominator,
+              cash_amount = EXCLUDED.cash_amount,
+              source = EXCLUDED.source
+            """,
+            (
+                action.instrument_id,
+                action.action_type,
+                action.ex_date,
+                action.ratio_numerator,
+                action.ratio_denominator,
+                action.cash_amount,
+                action.source,
+            ),
+        )
+        super().save_corporate_action(action)
+
+    def save_paper_trade(self, trade: PaperTradeRecord) -> PaperTradeRecord:
+        existing = self.conn.execute(
+            "SELECT id FROM paper_trades WHERE id = %s", (trade.id,)
+        ).fetchone()
+        if existing is None:
+            row = self.conn.execute(
+                """
+                INSERT INTO paper_trades (
+                  setup_id, instrument_id, status, direction, quantity, entry_price,
+                  exit_price, stop_loss, target, opened_at, closed_at, pnl_inr,
+                  charges_inr, price_source
+                )
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                RETURNING id
+                """,
+                (
+                    trade.setup_id,
+                    trade.instrument_id,
+                    trade.status,
+                    trade.direction,
+                    trade.quantity,
+                    trade.entry_price,
+                    trade.exit_price,
+                    trade.stop_loss,
+                    trade.target,
+                    trade.opened_at,
+                    trade.closed_at,
+                    trade.pnl_inr,
+                    trade.charges_inr,
+                    trade.price_source,
+                ),
+            ).fetchone()
+            trade = PaperTradeRecord(
+                id=int(row["id"]),
+                setup_id=trade.setup_id,
+                instrument_id=trade.instrument_id,
+                exchange=trade.exchange,
+                tradingsymbol=trade.tradingsymbol,
+                style=trade.style,
+                setup_type=trade.setup_type,
+                status=trade.status,
+                direction=trade.direction,
+                quantity=trade.quantity,
+                entry_price=trade.entry_price,
+                exit_price=trade.exit_price,
+                stop_loss=trade.stop_loss,
+                target=trade.target,
+                opened_at=trade.opened_at,
+                closed_at=trade.closed_at,
+                pnl_inr=trade.pnl_inr,
+                charges_inr=trade.charges_inr,
+                price_source=trade.price_source,
+            )
+        else:
+            self.conn.execute(
+                """
+                UPDATE paper_trades
+                SET status = %s, exit_price = %s, closed_at = %s,
+                    pnl_inr = %s, charges_inr = %s
+                WHERE id = %s
+                """,
+                (
+                    trade.status,
+                    trade.exit_price,
+                    trade.closed_at,
+                    trade.pnl_inr,
+                    trade.charges_inr,
+                    trade.id,
+                ),
+            )
+        return super().save_paper_trade(trade)
+
+    def add_journal_entry(
+        self,
+        *,
+        paper_trade_id: int | None,
+        session_date: date,
+        instrument_id: int | None,
+        tradingsymbol: str | None,
+        strategy: str | None,
+        notes: str | None,
+        market_conditions: str | None,
+        emotional_notes: str | None,
+    ) -> JournalEntryRecord:
+        row = self.conn.execute(
+            """
+            INSERT INTO journal_entries (
+              paper_trade_id, session_date, instrument_id, strategy,
+              notes, market_conditions, emotional_notes
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            RETURNING id, created_at
+            """,
+            (
+                paper_trade_id,
+                session_date,
+                instrument_id,
+                strategy,
+                notes,
+                market_conditions,
+                emotional_notes,
+            ),
+        ).fetchone()
+        rec = JournalEntryRecord(
+            id=int(row["id"]),
+            paper_trade_id=paper_trade_id,
+            session_date=session_date,
+            instrument_id=instrument_id,
+            tradingsymbol=tradingsymbol,
+            strategy=strategy,
+            notes=notes,
+            market_conditions=market_conditions,
+            emotional_notes=emotional_notes,
+            created_at=row["created_at"],
+        )
+        self.journal_entries.insert(0, rec)
+        return rec
+
+    def save_backtest_run(self, res: BacktestResult) -> int:
+        row = self.conn.execute(
+            """
+            INSERT INTO backtest_runs (
+              strategy, params, started_at, finished_at, sample_size, win_rate,
+              avg_win, avg_loss, profit_factor, max_drawdown, sharpe, net_profit,
+              costs_verified_on, in_sample, notes
+            )
+            VALUES (%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            RETURNING id
+            """,
+            (
+                res.strategy,
+                f'{{"style":"{res.style}","symbol":"{res.exchange}:{res.tradingsymbol}"}}',
+                datetime.now(IST),
+                datetime.now(IST),
+                res.sample_size,
+                res.win_rate,
+                res.avg_win,
+                res.avg_loss,
+                res.profit_factor,
+                res.max_drawdown,
+                res.sharpe,
+                res.net_profit,
+                date.fromisoformat(res.costs_verified_on) if res.costs_verified_on else None,
+                res.in_sample,
+                res.adjustment_warning or res.verdict,
+            ),
+        ).fetchone()
+        super().save_backtest_run(res)
+        return int(row["id"])

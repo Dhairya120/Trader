@@ -33,9 +33,11 @@ class Settings(BaseSettings):
     stale_equity_seconds: int = 15
     unavailable_seconds: int = 30
 
+    news_stale_hours: int = 24
     llm_provider: str = ""
     llm_model: str = ""
     llm_api_key: str = ""
+    llm_base_url: str = ""
 
     @property
     def frontend_origin(self) -> str:
@@ -44,3 +46,11 @@ class Settings(BaseSettings):
     @property
     def holidays_path(self) -> Path:
         return ROOT / "config" / "market_holidays.yaml"
+
+    @property
+    def news_feeds_path(self) -> Path:
+        return ROOT / "config" / "news_feeds.yaml"
+
+    @property
+    def costs_path(self) -> Path:
+        return ROOT / "config" / "costs.yaml"
