@@ -456,6 +456,21 @@ export type OutlookContextResponse = {
     atr_abs_scale: number | null;
     atr_hl_scale: number | null;
     note: string | null;
+    india_vix_reference?: {
+      status: string;
+      reason: string | null;
+      provider_freshness: string;
+      vix_spot: number | null;
+      daily_sigma_pct: number | null;
+      implied_abs_ret_pct: number | null;
+      implied_hl_range_pct: number | null;
+      implied_hl_range_qlike_pct: number | null;
+      abs_scale: number | null;
+      hl_mean_scale: number | null;
+      hl_qlike_scale: number | null;
+      calibration_basis: string | null;
+      vix_history_n: number;
+    };
   };
   disclaimer: string;
 };

@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
 from indicators.structure import analyze_structure
 from ingest.candles import Bar
+from ingest.freshness import classify
 from market.session import IST, Calendar, SessionState, evaluate_session
 from market.universe import HEADLINE
 
@@ -165,6 +166,8 @@ def evaluate_and_log_instrument(
     events_calendar: EventsCalendar,
     session_calendar: Calendar | None = None,
     quote_india_vix: float | None = None,
+    india_vix_freshness: str = "UNAVAILABLE",
+    india_vix_by_date: Mapping[date, float] | None = None,
     news_tilt: float | None = None,
     persist: bool = True,
 ) -> dict[str, Any]:
@@ -173,6 +176,12 @@ def evaluate_and_log_instrument(
     m_cfg = outlook_config.model
     inst_row = store.get(exchange.upper(), tradingsymbol.upper()) if store else None
     instrument_id = inst_row.id if inst_row is not None else None
+    vix_live = (
+        india_vix_freshness == "LIVE"
+        and quote_india_vix is not None
+        and float(quote_india_vix) > 0
+    )
+    live_vix_value = float(quote_india_vix) if vix_live else None
 
     decision_time, target_time = compute_horizon_times(
         horizon=horizon,
@@ -188,7 +197,7 @@ def evaluate_and_log_instrument(
         bars=bars,
         nifty_bars=nifty_bars,
         bank_bars=bank_bars,
-        quote_india_vix=quote_india_vix,
+        quote_india_vix=live_vix_value,
         calendar=events_calendar,
         event_buffer_minutes=outlook_config.gating.event_buffer_minutes,
     )
@@ -201,7 +210,7 @@ def evaluate_and_log_instrument(
         bars=bars,
         nifty_bars=nifty_bars,
         bank_bars=bank_bars,
-        india_vix_by_date=None,
+        india_vix_by_date=india_vix_by_date if vix_live else None,
         calendar=events_calendar,
         event_buffer_minutes=outlook_config.gating.event_buffer_minutes,
     )
@@ -240,7 +249,12 @@ def evaluate_and_log_instrument(
             exchange=exchange,
             tradingsymbol=tradingsymbol,
             bars=bars,
-            india_vix_value=quote_india_vix,
+            india_vix_value=live_vix_value,
+            india_vix_freshness=india_vix_freshness if vix_live else (
+                "UNAVAILABLE" if live_vix_value is None and india_vix_freshness == "LIVE"
+                else india_vix_freshness
+            ),
+            india_vix_by_date=india_vix_by_date if vix_live else None,
             calendar=events_calendar,
             min_train_bars=h_cfg.min_train_bars,
             expected_range_source=outlook_config.volatility.expected_range_source,
@@ -451,6 +465,30 @@ def evaluate_and_log_instrument(
             ledger_status = "UNAVAILABLE_REQUIRES_POSTGRES"
             ledger_error = str(exc)
 
+    default_vix_ref: dict[str, Any] = {
+        "status": "UNAVAILABLE",
+        "reason": (
+            "Daily India VIX expected-move reference applies to pre_market / next_session"
+            if horizon == "intraday"
+            else (
+                f"India VIX feed is {india_vix_freshness} (live provider feed required)"
+                if india_vix_freshness != "LIVE"
+                else "Provider has no LIVE India VIX quote"
+            )
+        ),
+        "provider_freshness": india_vix_freshness,
+        "vix_spot": None,
+        "daily_sigma_pct": None,
+        "implied_abs_ret_pct": None,
+        "implied_hl_range_pct": None,
+        "implied_hl_range_qlike_pct": None,
+        "abs_scale": None,
+        "hl_mean_scale": None,
+        "hl_qlike_scale": None,
+        "calibration_basis": None,
+        "vix_history_n": 0,
+    }
+
     structure = _extract_structure_summary(bars)
     context_payload: dict[str, Any] = {
         "exchange": exchange.upper(),
@@ -496,6 +534,9 @@ def evaluate_and_log_instrument(
             "atr_abs_scale": vol_pred.atr_abs_scale if vol_pred else None,
             "atr_hl_scale": vol_pred.atr_hl_scale if vol_pred else None,
             "note": vol_pred.verdict_note if vol_pred else None,
+            "india_vix_reference": (
+                vol_pred.india_vix_reference if vol_pred is not None else default_vix_ref
+            ),
         },
         "disclaimer": (
             "Probabilistic research context only — NO_PROVEN_EDGE for daily direction. "
@@ -553,6 +594,9 @@ def run_worker_outlook_cycle(
     scheduler_state: OutlookSchedulerState,
     outlook_config: OutlookConfig | None = None,
     events_calendar: EventsCalendar | None = None,
+    stale_index_seconds: int = 5,
+    stale_equity_seconds: int = 15,
+    unavailable_seconds: int = 30,
 ) -> dict[str, Any]:
     """Run scheduled IST Market Outlook generation & outcome resolution cycle."""
     cfg = outlook_config or load_outlook_config(_DEFAULT_OUTLOOK_CFG)
@@ -598,6 +642,44 @@ def run_worker_outlook_cycle(
     if horizons_due:
         nifty_row = store.get("NSE", "NIFTY 50")
         bank_row = store.get("NSE", "NIFTY BANK")
+        vix_row = store.get("NSE", "INDIA VIX")
+        vix_q = store.load_quotes([("NSE", "INDIA VIX")]).get(("NSE", "INDIA VIX"))
+        p_status = provider.status() if hasattr(provider, "status") else None
+        p_connected = bool(getattr(p_status, "connected", False))
+        vix_freshness = (
+            classify(
+                ist,
+                vix_q.exchange_timestamp,
+                session=session_snap,
+                kind="index",
+                provider_connected=p_connected,
+                source=vix_q.source,
+                stale_index_seconds=stale_index_seconds,
+                stale_equity_seconds=stale_equity_seconds,
+                unavailable_seconds=unavailable_seconds,
+            )
+            if vix_q is not None and vix_q.last_price is not None and float(vix_q.last_price) > 0
+            else "UNAVAILABLE"
+        )
+        vix_val = (
+            float(vix_q.last_price)
+            if vix_freshness == "LIVE" and vix_q is not None and vix_q.last_price is not None
+            else None
+        )
+        vix_bars = (
+            store.load_candles(vix_row.id, "1d")
+            if (vix_row and vix_freshness == "LIVE")
+            else []
+        )
+        vix_by_date = (
+            {
+                b.open_time.astimezone(IST).date(): float(b.close)
+                for b in vix_bars
+                if b.close is not None and float(b.close) > 0
+            }
+            if vix_bars
+            else None
+        )
         for horizon in horizons_due:
             tf = "15m" if horizon == "intraday" else "1d"
             nifty_bars = store.load_candles(nifty_row.id, tf) if nifty_row else []
@@ -624,6 +706,9 @@ def run_worker_outlook_cycle(
                     outlook_config=cfg,
                     events_calendar=cal,
                     session_calendar=session_calendar,
+                    quote_india_vix=vix_val,
+                    india_vix_freshness=vix_freshness,
+                    india_vix_by_date=vix_by_date,
                     persist=True,
                 )
                 actions.append(

@@ -22,11 +22,16 @@ from outlook.validation import (
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _make_daily_bars(count: int, *, pattern: str = "trend_signal") -> list[Bar]:
-    start = datetime(2026, 1, 1, 9, 15, tzinfo=IST)
+def _make_daily_bars(
+    count: int,
+    *,
+    pattern: str = "trend_signal",
+    start: datetime | None = None,
+) -> list[Bar]:
+    base_start = start or datetime(2026, 1, 1, 9, 15, tzinfo=IST)
     bars: list[Bar] = []
     price = 22000.0
-    day = start
+    day = base_start
     while len(bars) < count:
         if day.weekday() < 5:
             idx = len(bars)
@@ -614,20 +619,55 @@ def test_stage2b_volatility_walk_forward_and_prediction():
             assert comp.qlike_role == expected_qlike_role
         assert sub.verdict in {"beats baselines", "does not beat baselines"}
 
-    pred = predict_next_day_volatility(
+    assert "atr_hl_qlike_scale_last" in rep.calibration_scales
+    assert "ewma_hl_qlike_scale_last" in rep.calibration_scales
+
+    pred_live = predict_next_day_volatility(
         exchange="NSE",
         tradingsymbol="NIFTY 50",
         bars=bars,
         india_vix_value=14.2,
+        india_vix_freshness="LIVE",
         calendar=cal,
     )
-    assert pred.status == "OK"
-    assert pred.expected_range_source == "calibrated_trailing_atr"
-    assert pred.har_shadow_only is True
-    assert pred.active_abs_ret_pct == pred.baselines["calibrated_trailing_atr"]["abs_ret_pct"]
-    assert pred.active_hl_range_pct == pred.baselines["calibrated_trailing_atr"]["hl_range_pct"]
-    assert pred.shadow_model_abs_ret_pct is not None and pred.shadow_model_abs_ret_pct > 0
-    assert {"india_vix_implied", "calibrated_trailing_atr", "ewma"} <= set(pred.baselines.keys())
+    assert pred_live.status == "OK"
+    assert pred_live.expected_range_source == "calibrated_trailing_atr"
+    assert pred_live.har_shadow_only is True
+    assert (
+        pred_live.active_abs_ret_pct
+        == pred_live.baselines["calibrated_trailing_atr"]["abs_ret_pct"]
+    )
+    assert (
+        pred_live.active_hl_range_pct
+        == pred_live.baselines["calibrated_trailing_atr"]["hl_range_pct"]
+    )
+    assert (
+        pred_live.shadow_model_abs_ret_pct is not None
+        and pred_live.shadow_model_abs_ret_pct > 0
+    )
+    assert {"india_vix_implied", "calibrated_trailing_atr", "ewma"} <= set(
+        pred_live.baselines.keys()
+    )
+    assert pred_live.india_vix_reference["status"] == "LIVE"
+    assert pred_live.india_vix_reference["implied_abs_ret_pct"] > 0
+    assert pred_live.india_vix_reference["implied_hl_range_pct"] > 0
+
+    for bad_freshness in ("SIMULATED", "STALE", "UNAVAILABLE"):
+        pred_nonlive = predict_next_day_volatility(
+            exchange="NSE",
+            tradingsymbol="NIFTY 50",
+            bars=bars,
+            india_vix_value=14.2,
+            india_vix_freshness=bad_freshness,
+            calendar=cal,
+        )
+        assert pred_nonlive.india_vix_reference["status"] == "UNAVAILABLE"
+        assert pred_nonlive.india_vix_reference["vix_spot"] is None
+        assert pred_nonlive.india_vix_reference["implied_hl_range_pct"] is None
+        assert pred_nonlive.baselines["india_vix_implied"] == {
+            "abs_ret_pct": None,
+            "hl_range_pct": None,
+        }
 
 
 def test_stage3_postgres_only_ledger_refuses_memorystore_and_emits_append_only_ddl():
@@ -1041,6 +1081,7 @@ def test_stage3_api_outlook_endpoints_strip_probs_on_main_route(tmp_path):
         assert body["prob_intervals"] is None
         assert body["volatility_context"]["expected_range_source"] == "calibrated_trailing_atr"
         assert body["volatility_context"]["har_shadow_only"] is True
+        assert body["volatility_context"]["india_vix_reference"]["status"] == "UNAVAILABLE"
         assert "shadow_volatility_model" not in body
         assert body["ledger_status"] == "UNAVAILABLE_REQUIRES_POSTGRES"
 
@@ -1071,3 +1112,366 @@ def test_setup_engine_never_wires_outlook_filter():
 
     engine_src = (ROOT / "backend" / "setups" / "engine.py").read_text(encoding="utf-8")
     assert "outlook" not in engine_src.lower()
+
+
+def test_schema_migrate_optional_timescaledb_and_restricted_ledger_role():
+    """Verify plain PostgreSQL 16 fallback in migrate() and restricted ledger_conn isolation."""
+    from app.schema import migrate
+    from app.store import PostgresStore
+    from outlook.ledger import (
+        ForecastCreate,
+        LedgerRequiresPostgresError,
+        append_forecast_bundle,
+        new_forecast_group_id,
+    )
+
+    class _FakeExecRes:
+        def __init__(self, row=None) -> None:
+            self._row = row
+
+        def fetchone(self):
+            return self._row
+
+    class _FakeDbConn:
+        def __init__(self, *, has_timescale: bool) -> None:
+            self.has_timescale = has_timescale
+            self.sqls: list[str] = []
+
+        def execute(self, sql, params=()):
+            self.sqls.append(sql)
+            if "pg_available_extensions" in sql:
+                return _FakeExecRes({"1": 1} if self.has_timescale else None)
+            if "pg_type" in sql or "hypertables" in sql:
+                return _FakeExecRes({"1": 1})
+            if "INSERT INTO" in sql:
+                return _FakeExecRes({"id": 1})
+            return _FakeExecRes(None)
+
+        def cursor(self):
+            outer = self
+
+            class _Cur:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def execute(self, sql, params=()):
+                    outer.sqls.append(sql)
+                    return self
+
+                def fetchone(self):
+                    return {"id": 99}
+
+            return _Cur()
+
+    plain_conn = _FakeDbConn(has_timescale=False)
+    assert migrate(plain_conn) is False
+    joined_plain = "\n".join(plain_conn.sqls)
+    assert "CREATE EXTENSION IF NOT EXISTS timescaledb" not in joined_plain
+    assert "create_hypertable" not in joined_plain
+    assert "ix_candles_inst_tf_open_desc" in joined_plain
+    assert "BEFORE TRUNCATE ON outlook_forecasts" in joined_plain
+
+    ts_conn = _FakeDbConn(has_timescale=True)
+    assert migrate(ts_conn) is True
+    joined_ts = "\n".join(ts_conn.sqls)
+    assert "CREATE EXTENSION IF NOT EXISTS timescaledb" in joined_ts
+    assert "add_compression_policy" in joined_ts
+
+    # PostgresStore without restricted ledger_conn MUST refuse ledger writes (fail closed)
+    owner_only = PostgresStore.__new__(PostgresStore)
+    owner_only.conn = plain_conn
+    owner_only.ledger_conn = None
+    owner_only.ledger_role = None
+    owner_only.ledger_conn_error = "Refused table-owner role"
+
+    sample = ForecastCreate(
+        forecast_group_id=new_forecast_group_id(),
+        instrument_id=None,
+        exchange="NSE",
+        tradingsymbol="NIFTY 50",
+        horizon="next_session",
+        forecast_type="direction",
+        model_name="multinomial_logistic",
+        model_role="shadow",
+        decision_time=datetime(2026, 11, 27, 15, 35, tzinfo=IST),
+        target_time=datetime(2026, 11, 30, 15, 30, tzinfo=IST),
+        model_version="v2",
+        feature_snapshot={},
+        feature_hash="h",
+        feature_availability={},
+        prob_up=0.4,
+        prob_flat=0.3,
+        prob_down=0.3,
+        bias_label="CONTEXT_ONLY",
+        data_freshness="LIVE",
+        is_simulated=False,
+        shadow_mode=True,
+    )
+    try:
+        append_forecast_bundle(owner_only, [sample])
+        assert False, "Owner-only PostgresStore must be refused"
+    except LedgerRequiresPostgresError:
+        pass
+
+    writer_conn = _FakeDbConn(has_timescale=False)
+    writer_store = PostgresStore.__new__(PostgresStore)
+    writer_store.conn = plain_conn
+    writer_store.ledger_conn = writer_conn
+    writer_store.ledger_role = "outlook_writer"
+    writer_store.ledger_conn_error = None
+    owner_before = len(plain_conn.sqls)
+    ids = append_forecast_bundle(writer_store, [sample])
+    assert ids == [99]
+    assert len(plain_conn.sqls) == owner_before  # ZERO ledger SQL sent to owner conn
+    assert any("INSERT INTO outlook_forecasts" in s for s in writer_conn.sqls)
+
+
+def test_api_india_vix_reference_live_vs_stale_and_simulated(tmp_path):
+    """Expose calibrated VIX-implied move ONLY when provider supplies India VIX LIVE."""
+    from app.config import Settings
+    from app.main import active_subscriptions, create_app
+    from app.store import MemoryStore
+    from fastapi.testclient import TestClient
+    from providers.base import InstrumentRecord, ProviderStatus, QuoteRecord
+
+    frozen_now = datetime(2026, 11, 27, 11, 0, tzinfo=IST)
+    daily_bars = _make_daily_bars(
+        100, start=datetime(2026, 7, 1, 9, 15, tzinfo=IST)
+    )
+    live_bars = [
+        Bar(
+            open_time=b.open_time,
+            open=b.open,
+            high=b.high,
+            low=b.low,
+            close=b.close,
+            volume=b.volume,
+            is_gap=False,
+            source="kite",
+        )
+        for b in daily_bars
+    ]
+    vix_bars = [
+        Bar(
+            open_time=b.open_time,
+            open=Decimal("14.0"),
+            high=Decimal("14.8"),
+            low=Decimal("13.6"),
+            close=Decimal("14.2"),
+            volume=None,
+            is_gap=False,
+            source="kite",
+        )
+        for b in daily_bars
+    ]
+
+    class _LiveVixProvider:
+        name = "kite"
+
+        def status(self):
+            return ProviderStatus(provider="kite", connected=True, message="ok")
+
+        def can_stream(self):
+            return False
+
+        def instruments(self):
+            return []
+
+        def quotes(self, pairs):
+            return {}
+
+        def historical(self, *args, **kwargs):
+            return []
+
+        def historical_candles(self, *args, **kwargs):
+            return []
+
+    store = MemoryStore()
+    store.upsert_instruments(
+        [
+            InstrumentRecord(
+                "NSE",
+                "NIFTY 50",
+                "NIFTY 50",
+                256265,
+                None,
+                "INDEX",
+                "INDICES",
+                Decimal("0.05"),
+                1,
+            ),
+            InstrumentRecord(
+                "NSE",
+                "INDIA VIX",
+                "INDIA VIX",
+                264969,
+                None,
+                "INDEX",
+                "INDICES",
+                Decimal("0.05"),
+                1,
+            ),
+        ]
+    )
+    assert 264969 in active_subscriptions(store)
+    nifty_id = store.get("NSE", "NIFTY 50").id
+    vix_id = store.get("NSE", "INDIA VIX").id
+    store.save_candles(nifty_id, "1d", live_bars)
+    store.save_candles(vix_id, "1d", vix_bars)
+
+    settings = Settings(
+        app_env="development",
+        data_provider="kite",
+        holidays_path=ROOT / "config" / "market_holidays.yaml",
+        costs_path=ROOT / "config" / "costs.yaml",
+        kite_token_file=str(tmp_path / "tok.json"),
+    )
+    app = create_app(
+        settings=settings,
+        store=store,
+        provider=_LiveVixProvider(),
+        clock=lambda: frozen_now,
+    )
+    with TestClient(app) as client:
+        # Live India VIX quote (within stale_index_seconds)
+        app.state.live_quotes[("NSE", "INDIA VIX")] = QuoteRecord(
+            exchange="NSE",
+            tradingsymbol="INDIA VIX",
+            instrument_token=264969,
+            last_price=Decimal("15.10"),
+            open=Decimal("14.90"),
+            high=Decimal("15.40"),
+            low=Decimal("14.70"),
+            prev_close=Decimal("14.80"),
+            volume=None,
+            source="kite",
+            exchange_timestamp=frozen_now - timedelta(seconds=2),
+            received_at=frozen_now - timedelta(seconds=2),
+        )
+        r_live = client.get("/api/outlook/latest?exchange=NSE&tradingsymbol=NIFTY+50")
+        assert r_live.status_code == 200
+        vix_ref = r_live.json()["volatility_context"]["india_vix_reference"]
+        assert vix_ref["status"] == "LIVE"
+        assert vix_ref["vix_spot"] == 15.1
+        assert vix_ref["calibration_basis"] == "historical_vix_bars"
+        assert vix_ref["implied_abs_ret_pct"] > 0
+        assert vix_ref["implied_hl_range_pct"] > 0
+
+        # Stale India VIX quote (> stale_index_seconds) MUST fall back to UNAVAILABLE
+        app.state.live_quotes[("NSE", "INDIA VIX")] = QuoteRecord(
+            exchange="NSE",
+            tradingsymbol="INDIA VIX",
+            instrument_token=264969,
+            last_price=Decimal("15.10"),
+            open=Decimal("14.90"),
+            high=Decimal("15.40"),
+            low=Decimal("14.70"),
+            prev_close=Decimal("14.80"),
+            volume=None,
+            source="kite",
+            exchange_timestamp=frozen_now - timedelta(seconds=20),
+            received_at=frozen_now - timedelta(seconds=20),
+        )
+        r_stale = client.get("/api/outlook/latest?exchange=NSE&tradingsymbol=NIFTY+50")
+        assert r_stale.status_code == 200
+        vix_stale = r_stale.json()["volatility_context"]["india_vix_reference"]
+        assert vix_stale["status"] == "UNAVAILABLE"
+        assert vix_stale["vix_spot"] is None
+        assert vix_stale["implied_hl_range_pct"] is None
+
+
+def test_open_store_connects_as_restricted_role_not_owner(monkeypatch, tmp_path):
+    """Verify _open_store provisions outlook_writer ledger_conn and refuses owner role."""
+    import sys
+    import types
+
+    from app.config import Settings
+    from app.main import _open_store
+    from app.store import PostgresStore
+    from outlook.ledger import LedgerRequiresPostgresError
+
+    class _Res:
+        def __init__(self, row=None, rows=None) -> None:
+            self._row = row
+            self._rows = rows or []
+
+        def fetchone(self):
+            return self._row
+
+        def fetchall(self):
+            return self._rows
+
+    class _FakePsycopgConn:
+        def __init__(self, role_name: str) -> None:
+            self.role_name = role_name
+            self.closed = False
+
+        def execute(self, sql, params=()):
+            if "current_user" in sql:
+                return _Res(row={"role_name": self.role_name})
+            if "FROM watchlists" in sql:
+                wl = {"id": 1, "name": "Default"}
+                return _Res(row=wl, rows=[wl])
+            if "pg_available_extensions" in sql:
+                return _Res(row=None)
+            if "pg_type" in sql or "hypertables" in sql:
+                return _Res(row={"1": 1})
+            return _Res(row=None, rows=[])
+
+        def close(self) -> None:
+            self.closed = True
+
+    def _build_fake_psycopg(*, ledger_returns_role: str) -> types.ModuleType:
+        mod = types.ModuleType("psycopg")
+        rows_mod = types.ModuleType("psycopg.rows")
+        rows_mod.dict_row = object()
+        mod.rows = rows_mod
+        mod.Error = Exception
+
+        def _connect(dsn, **kwargs):
+            if "outlook_writer" in dsn:
+                return _FakePsycopgConn(ledger_returns_role)
+            return _FakePsycopgConn("trader")
+
+        mod.connect = _connect
+        return mod
+
+    base_settings = Settings(
+        app_env="development",
+        data_provider="simulated",
+        database_url="postgresql://trader:strongpass1@localhost:5432/market",
+        outlook_ledger_role="outlook_writer",
+        outlook_app_password="strongwriterpass1",
+        holidays_path=ROOT / "config" / "market_holidays.yaml",
+        costs_path=ROOT / "config" / "costs.yaml",
+        kite_token_file=str(tmp_path / "tok.json"),
+    )
+
+    fake_ok = _build_fake_psycopg(ledger_returns_role="outlook_writer")
+    monkeypatch.setitem(sys.modules, "psycopg", fake_ok)
+    monkeypatch.setitem(sys.modules, "psycopg.rows", fake_ok.rows)
+    store_ok, err = _open_store(base_settings)
+    assert err is None
+    assert isinstance(store_ok, PostgresStore)
+    assert store_ok.ledger_role == "outlook_writer"
+    assert store_ok.ledger_conn is not None
+    assert store_ok.ledger_conn is not store_ok.conn
+    store_ok.close()
+
+    # If DSN somehow authenticates as owner 'trader', fail closed (ledger_conn=None)
+    fake_bad = _build_fake_psycopg(ledger_returns_role="trader")
+    monkeypatch.setitem(sys.modules, "psycopg", fake_bad)
+    monkeypatch.setitem(sys.modules, "psycopg.rows", fake_bad.rows)
+    store_bad, err_bad = _open_store(base_settings)
+    assert err_bad is None
+    assert isinstance(store_bad, PostgresStore)
+    assert store_bad.ledger_conn is None
+    try:
+        store_bad.list_outlook_forecasts()
+        assert False, "Must refuse ledger access when role equals owner"
+    except LedgerRequiresPostgresError:
+        pass
+    store_bad.close()

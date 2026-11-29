@@ -239,6 +239,20 @@ export default function MarketOutlookPanel() {
                   ? `|ret| ~${data.volatility_context.expected_abs_ret_pct}% · HL ~${data.volatility_context.expected_hl_range_pct}%`
                   : data.volatility_context.status}
               </div>
+              <div className="mt-1 text-muted">
+                India VIX-implied move:{" "}
+                {data.volatility_context.india_vix_reference?.status === "LIVE" ? (
+                  <strong>
+                    |ret| ~{data.volatility_context.india_vix_reference.implied_abs_ret_pct}% · HL ~
+                    {data.volatility_context.india_vix_reference.implied_hl_range_pct}% (VIX{" "}
+                    {data.volatility_context.india_vix_reference.vix_spot})
+                  </strong>
+                ) : (
+                  <span title={data.volatility_context.india_vix_reference?.reason ?? undefined}>
+                    UNAVAILABLE
+                  </span>
+                )}
+              </div>
               <div className="text-[10px] text-muted">
                 Direction probabilities hidden while edge status is {data.edge_status}.
               </div>

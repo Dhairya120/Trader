@@ -1,4 +1,4 @@
-"""Idempotent schema from docs/SCHEMA.md. Requires TimescaleDB when used."""
+"""Idempotent schema from docs/SCHEMA.md. Supports TimescaleDB or plain PostgreSQL 16."""
 
 from __future__ import annotations
 
@@ -417,8 +417,18 @@ def ensure_outlook_restricted_role(
         conn.execute(stmt)
 
 
-def migrate(conn) -> None:
-    conn.execute("CREATE EXTENSION IF NOT EXISTS timescaledb")
+def _has_timescaledb(conn) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM pg_available_extensions WHERE name = 'timescaledb'"
+    ).fetchone()
+    return bool(row)
+
+
+def migrate(conn) -> bool:
+    """Apply idempotent schema. Returns True if TimescaleDB is enabled, False on plain Postgres."""
+    has_timescale = _has_timescaledb(conn)
+    if has_timescale:
+        conn.execute("CREATE EXTENSION IF NOT EXISTS timescaledb")
     for name, labels in ENUMS.items():
         _ensure_enum(conn, name, labels)
     for statement in TABLES:
@@ -427,9 +437,20 @@ def migrate(conn) -> None:
         conn.execute(statement)
     conn.execute("ALTER TABLE trade_setups ADD COLUMN IF NOT EXISTS confidence_note text")
     _indexes(conn)
-    _hypertable(conn, "ticks", "received_at", "1 day")
-    _hypertable(conn, "candles", "open_time", "7 days")
-    _policies(conn)
+    if has_timescale:
+        _hypertable(conn, "ticks", "received_at", "1 day")
+        _hypertable(conn, "candles", "open_time", "7 days")
+        _policies(conn)
+    else:
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS ix_ticks_inst_received_desc "
+            "ON ticks (instrument_id, received_at DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS ix_candles_inst_tf_open_desc "
+            "ON candles (instrument_id, timeframe, open_time DESC)"
+        )
+    return has_timescale
 
 
 def _ensure_enum(conn, name: str, labels: tuple[str, ...]) -> None:

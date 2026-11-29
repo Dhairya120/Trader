@@ -18,12 +18,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from app.config import Settings
+from app.main import _open_store
 from app.schema import ensure_outlook_restricted_role, migrate
 from app.store import PostgresStore
 from ingest.candles import Bar
 from market.session import IST
 from outlook.ledger import (
     ForecastCreate,
+    LedgerRequiresPostgresError,
     append_forecast_bundle,
     list_resolved_pairs,
     new_forecast_group_id,
@@ -70,20 +72,44 @@ def main() -> int:
     )
 
     try:
-        migrate(admin_conn)
+        has_ts = migrate(admin_conn)
         ensure_outlook_restricted_role(admin_conn, role_name=role_name, role_password=role_pw)
-        checks.append(("1_schema_and_triggers", "VERIFIED", "migrate() & triggers applied"))
+        mode = "TimescaleDB" if has_ts else "plain PostgreSQL 16"
+        checks.append(("1_schema_and_triggers", "VERIFIED", f"migrate() [{mode}] & triggers ok"))
     except psycopg.Error as exc:
         checks.append(("1_schema_and_triggers", "FAILED", str(exc)))
 
     app_dsn = settings.outlook_ledger_database_url or _role_dsn(
         settings.database_url, role_name, role_pw
     )
+    app_store = None
     app_conn = None
     try:
-        app_conn = psycopg.connect(
-            app_dsn, autocommit=True, connect_timeout=3, row_factory=dict_row
+        app_settings = settings.model_copy(
+            update={
+                "outlook_app_password": role_pw,
+                "outlook_ledger_database_url": app_dsn,
+            }
         )
+        opened_store, open_err = _open_store(app_settings)
+        if open_err or not isinstance(opened_store, PostgresStore) or opened_store.ledger_conn is None:
+            raise RuntimeError(
+                opened_store.ledger_conn_error
+                if isinstance(opened_store, PostgresStore) and opened_store.ledger_conn_error
+                else (open_err or "Failed to open PostgresStore with restricted ledger_conn")
+            )
+        app_store = opened_store
+        app_conn = app_store.ledger_conn
+        owner_row = admin_conn.execute("SELECT current_user AS u").fetchone()
+        ledger_row = app_conn.execute("SELECT current_user AS u").fetchone()
+        owner_user = str(owner_row["u"]) if owner_row else ""
+        ledger_user = str(ledger_row["u"]) if ledger_row else ""
+        if ledger_user != role_name or ledger_user == owner_user:
+            raise RuntimeError(
+                f"Expected ledger current_user={role_name!r} != owner={owner_user!r}, "
+                f"got {ledger_user!r}"
+            )
+
         priv_rows = app_conn.execute(
             """
             SELECT table_name, privilege_type
@@ -101,15 +127,22 @@ def main() -> int:
             ("outlook_outcomes", "SELECT"),
         }
         if grants == allowed:
-            checks.append(("2_restricted_role_privileges", "VERIFIED", f"{role_name} has INSERT/SELECT only"))
+            checks.append(
+                (
+                    "2_restricted_role_privileges",
+                    "VERIFIED",
+                    f"app ledger_conn={ledger_user} (!={owner_user}); INSERT/SELECT only",
+                )
+            )
         else:
-            checks.append(("2_restricted_role_privileges", "FAILED", f"Unexpected grants: {sorted(grants)}"))
-    except psycopg.Error as exc:
+            checks.append(
+                ("2_restricted_role_privileges", "FAILED", f"Unexpected grants: {sorted(grants)}")
+            )
+    except (psycopg.Error, RuntimeError) as exc:
         checks.append(("2_restricted_role_privileges", "FAILED", str(exc)))
 
-    if app_conn is not None:
+    if app_store is not None and app_conn is not None:
         admin_store = PostgresStore(admin_conn)
-        app_store = PostgresStore(app_conn)
         now = datetime(2026, 11, 27, 15, 35, tzinfo=IST)
         target = datetime(2026, 11, 30, 15, 30, tzinfo=IST)
         admin_store.upsert_instruments(
@@ -203,9 +236,29 @@ def main() -> int:
             ),
         ]
         try:
+            owner_rejected = False
+            try:
+                append_forecast_bundle(admin_store, entries)
+            except LedgerRequiresPostgresError:
+                owner_rejected = True
             ids = append_forecast_bundle(app_store, entries)
-            checks.append(("3_restricted_role_insert", "VERIFIED", f"Inserted {len(ids)} sibling rows as {role_name}"))
-        except psycopg.Error as exc:
+            if not owner_rejected:
+                checks.append(
+                    (
+                        "3_restricted_role_insert",
+                        "FAILED",
+                        "Owner-only PostgresStore was NOT rejected from ledger write",
+                    )
+                )
+            else:
+                checks.append(
+                    (
+                        "3_restricted_role_insert",
+                        "VERIFIED",
+                        f"Inserted {len(ids)} sibling rows as {role_name}; owner-only rejected",
+                    )
+                )
+        except (psycopg.Error, LedgerRequiresPostgresError) as exc:
             ids = []
             checks.append(("3_restricted_role_insert", "FAILED", str(exc)))
 
@@ -265,7 +318,7 @@ def main() -> int:
             )
         except (psycopg.Error, AssertionError) as exc:
             checks.append(("8_resolver_and_scorecard", "FAILED", str(exc)))
-        app_conn.close()
+        app_store.close()
 
     admin_conn.close()
     any_failed = any(status != "VERIFIED" for _, status, _ in checks)

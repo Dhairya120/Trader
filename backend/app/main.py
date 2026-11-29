@@ -10,6 +10,8 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from urllib.parse import quote as url_quote
+from urllib.parse import unquote, urlparse, urlunparse
 
 from ai.client import LLMClient, build_llm_client, summarize_market
 from ai.facts import build_facts_document
@@ -64,7 +66,7 @@ from setups.engine import (
 from app.config import Settings
 from app.crypto import decrypt_token, encrypt_token
 from app.quotes import dashboard_rows, dec_str, persist_quotes
-from app.schema import migrate
+from app.schema import ensure_outlook_restricted_role, migrate
 from app.store import MemoryStore, PostgresStore
 
 log = logging.getLogger("market")
@@ -247,6 +249,8 @@ def create_app(
             app.state.provider.stop_stream()
         except Exception:
             log.debug("Ignoring stream stop error during shutdown", exc_info=True)
+        if store is None and hasattr(app.state.store, "close"):
+            app.state.store.close()
 
     app = FastAPI(title="Market terminal", lifespan=lifespan)
     app.state.settings = settings
@@ -1015,17 +1019,18 @@ def create_app(
                 now,
             )
 
-        def _load_ref(ref_ex: str, ref_sym: str) -> list[Bar] | None:
+        def _load_ref(ref_ex: str, ref_sym: str, ref_tf: str | None = None) -> list[Bar] | None:
             r = app.state.store.get(ref_ex, ref_sym)
             if r is None or r.instrument_token is None:
                 return None
+            bar_tf = ref_tf or tf
             return _load_or_build_candles(
                 app.state.store,
                 app.state.provider,
                 r.id,
                 r.instrument_token,
-                tf,
-                _default_start(now, tf),
+                bar_tf,
+                _default_start(now, bar_tf),
                 now,
             )
 
@@ -1058,7 +1063,38 @@ def create_app(
             else "UNAVAILABLE"
         )
         vix_q = app.state.live_quotes.get(("NSE", "INDIA VIX"))
-        vix_val = float(vix_q.last_price) if vix_q and vix_q.last_price is not None else None
+        if vix_q is None:
+            vix_q = app.state.store.load_quotes([("NSE", "INDIA VIX")]).get(("NSE", "INDIA VIX"))
+        vix_freshness = (
+            classify(
+                now,
+                vix_q.exchange_timestamp,
+                session=session_snap,
+                kind="index",
+                provider_connected=app.state.provider.status().connected,
+                source=vix_q.source,
+                stale_index_seconds=app.state.settings.stale_index_seconds,
+                stale_equity_seconds=app.state.settings.stale_equity_seconds,
+                unavailable_seconds=app.state.settings.unavailable_seconds,
+            )
+            if vix_q is not None and vix_q.last_price is not None and float(vix_q.last_price) > 0
+            else "UNAVAILABLE"
+        )
+        vix_val = (
+            float(vix_q.last_price)
+            if vix_freshness == "LIVE" and vix_q is not None and vix_q.last_price is not None
+            else None
+        )
+        vix_bars = _load_ref("NSE", "INDIA VIX", "1d") if vix_freshness == "LIVE" else None
+        vix_by_date = (
+            {
+                b.open_time.astimezone(IST).date(): float(b.close)
+                for b in vix_bars
+                if b.close is not None and float(b.close) > 0
+            }
+            if vix_bars
+            else None
+        )
         outlook_cfg, events_cal = load_runtime_outlook_configs()
         return evaluate_and_log_instrument(
             store=app.state.store,
@@ -1074,6 +1110,8 @@ def create_app(
             events_calendar=events_cal,
             session_calendar=app.state.calendar,
             quote_india_vix=vix_val,
+            india_vix_freshness=vix_freshness,
+            india_vix_by_date=vix_by_date,
             persist=persist,
         )
 
@@ -1481,6 +1519,9 @@ def active_subscriptions(store: MemoryStore) -> dict[int, tuple[str, str]]:
     for item in resolve(store.symbol_map()):
         if item.found and item.instrument_token is not None:
             subs[item.instrument_token] = (item.exchange, item.tradingsymbol)
+    vix_row = store.get("NSE", "INDIA VIX")
+    if vix_row is not None and vix_row.instrument_token is not None:
+        subs[vix_row.instrument_token] = (vix_row.exchange, vix_row.tradingsymbol)
     for watchlist in store.list_watchlists():
         for entry in watchlist.items:
             row = store.get(entry.exchange, entry.tradingsymbol)
@@ -1509,6 +1550,7 @@ def _handle_stream_quotes(app: FastAPI, quotes: list[QuoteRecord]) -> None:
     settings: Settings = app.state.settings
     store: MemoryStore = app.state.store
     index_keys = {(item.exchange, item.tradingsymbol) for item in resolve(store.symbol_map())}
+    index_keys.add(("NSE", "INDIA VIX"))
     tick_rows: list[tuple[int, QuoteRecord, str]] = []
     for quote in quotes:
         key = (quote.exchange, quote.tradingsymbol)
@@ -1578,6 +1620,26 @@ def _handle_stream_quotes(app: FastAPI, quotes: list[QuoteRecord]) -> None:
         )
 
 
+def _outlook_ledger_dsn(settings: Settings) -> tuple[str | None, str | None]:
+    """Return (ledger_dsn, provisioning_password) for restricted outlook_writer role."""
+    if settings.outlook_ledger_database_url:
+        parsed = urlparse(settings.outlook_ledger_database_url)
+        pw = settings.outlook_app_password or (
+            unquote(parsed.password) if parsed.password else None
+        )
+        return settings.outlook_ledger_database_url, pw
+    if settings.outlook_app_password:
+        parsed = urlparse(settings.database_url)
+        host = parsed.hostname or "localhost"
+        port = f":{parsed.port}" if parsed.port else ""
+        path = parsed.path or "/market"
+        user_enc = url_quote(settings.outlook_ledger_role, safe="")
+        pw_enc = url_quote(settings.outlook_app_password, safe="")
+        dsn = urlunparse((parsed.scheme, f"{user_enc}:{pw_enc}@{host}{port}", path, "", "", ""))
+        return dsn, settings.outlook_app_password
+    return None, None
+
+
 def _open_store(settings: Settings) -> tuple[MemoryStore, str | None]:
     try:
         import psycopg
@@ -1589,9 +1651,61 @@ def _open_store(settings: Settings) -> tuple[MemoryStore, str | None]:
             connect_timeout=2,
             row_factory=dict_row,
         )
-        migrate(conn)
-        store = PostgresStore(conn)
-        log.info("TimescaleDB schema ready")
+        has_timescale = migrate(conn)
+        owner_row = conn.execute("SELECT current_user AS role_name").fetchone()
+        owner_role = str(owner_row["role_name"]) if owner_row else ""
+
+        ledger_conn = None
+        ledger_role: str | None = None
+        ledger_err: str | None = (
+            "OUTLOOK_APP_PASSWORD or OUTLOOK_LEDGER_DATABASE_URL must be configured "
+            "so Outlook ledger connects as restricted outlook_writer role (not table owner)."
+        )
+        try:
+            ledger_dsn, ledger_pw = _outlook_ledger_dsn(settings)
+            if ledger_pw:
+                ensure_outlook_restricted_role(
+                    conn,
+                    role_name=settings.outlook_ledger_role,
+                    role_password=ledger_pw,
+                )
+            if ledger_dsn:
+                cand = psycopg.connect(
+                    ledger_dsn,
+                    autocommit=True,
+                    connect_timeout=2,
+                    row_factory=dict_row,
+                )
+                cand_row = cand.execute("SELECT current_user AS role_name").fetchone()
+                cand_role = str(cand_row["role_name"]) if cand_row else ""
+                if cand_role == settings.outlook_ledger_role and cand_role != owner_role:
+                    ledger_conn = cand
+                    ledger_role = cand_role
+                    ledger_err = None
+                else:
+                    cand.close()
+                    ledger_err = (
+                        f"Refused ledger connection role {cand_role!r}: expected restricted "
+                        f"role {settings.outlook_ledger_role!r} distinct from owner {owner_role!r}."
+                    )
+                    log.error(ledger_err)
+        except Exception as exc:
+            ledger_err = (
+                f"Restricted outlook ledger connection failed ({type(exc).__name__}): {exc}"
+            )
+            log.error(ledger_err)
+
+        store = PostgresStore(
+            conn,
+            ledger_conn=ledger_conn,
+            ledger_role=ledger_role,
+            ledger_conn_error=ledger_err,
+        )
+        log.info(
+            "PostgreSQL schema ready (timescaledb=%s, ledger_role=%s)",
+            has_timescale,
+            ledger_role or "DISABLED",
+        )
         return store, None
     except Exception as exc:
         log.warning("Database unavailable (%s). Using an in-memory store.", type(exc).__name__)

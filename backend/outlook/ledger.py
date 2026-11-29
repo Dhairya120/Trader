@@ -21,6 +21,14 @@ def require_postgres_store(store: Any) -> Any:
             "Market Outlook append-only ledger requires real PostgreSQL/TimescaleDB "
             "(MemoryStore is disabled)."
         )
+    if hasattr(store, "ledger_conn"):
+        if store.ledger_conn is None:
+            reason = getattr(store, "ledger_conn_error", None) or (
+                "Outlook ledger requires a restricted non-owner Postgres connection "
+                "(refusing table-owner role)."
+            )
+            raise LedgerRequiresPostgresError(reason)
+        return store.ledger_conn
     return store.conn
 
 

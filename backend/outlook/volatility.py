@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
+from typing import Any
 
 import numpy as np
 from indicators.ta import atr, valid_bars
@@ -96,6 +97,7 @@ class VolatilityWalkForwardReport:
     primary_verdict: str  # beats calibrated ATR | does not beat calibrated ATR
     recommended_expected_range_source: str  # har_log_ridge | calibrated_trailing_atr
     multiple_comparisons_note: str
+    calibration_scales: dict[str, float]
     abs_ret_report: VolatilityTargetReport | None
     hl_range_report: VolatilityTargetReport | None
 
@@ -391,12 +393,31 @@ def _calibrate_positive_ratio(
     return max(0.1, min(3.0, raw))
 
 
+def _calibrate_qlike_scale(
+    targets: Sequence[float],
+    predictors: Sequence[float],
+    *,
+    fallback: float,
+    min_obs: int = 5,
+) -> float:
+    """Analytical QLIKE-optimal multiplier sqrt(mean((y/x)^2)) on training window."""
+    if len(targets) < min_obs or len(targets) != len(predictors):
+        return fallback
+    ratios_sq = [
+        max(EPS_VAR, float(y) * float(y)) / max(EPS_VAR, float(x) * float(x))
+        for y, x in zip(targets, predictors)
+    ]
+    raw = math.sqrt(sum(ratios_sq) / len(ratios_sq))
+    return max(0.1, min(3.0, raw))
+
+
 def _evaluate_vol_target(
     *,
     target: str,
     y_true: np.ndarray,
     y_model: np.ndarray,
-    baselines: dict[str, Sequence[float | None]],
+    baselines_mae: dict[str, Sequence[float | None]],
+    baselines_qlike: dict[str, Sequence[float | None]],
     fold_count: int,
     n_resamples: int,
 ) -> VolatilityTargetReport:
@@ -414,23 +435,29 @@ def _evaluate_vol_target(
     )
 
     comps: list[BaselineComparison] = []
-    for b_name, b_vals in baselines.items():
-        mask = np.array([v is not None for v in b_vals], dtype=bool)
+    for b_name, b_mae_vals in baselines_mae.items():
+        b_q_vals = baselines_qlike.get(b_name, b_mae_vals)
+        mask = np.array([v is not None for v in b_mae_vals], dtype=bool)
         matched_n = int(np.sum(mask))
         if matched_n == 0:
             continue
-        b_arr = np.asarray([float(v) for v, keep in zip(b_vals, mask) if keep], dtype=float)
+        b_mae_arr = np.asarray(
+            [float(v) for v, keep in zip(b_mae_vals, mask) if keep], dtype=float
+        )
+        b_q_arr = np.asarray(
+            [float(v) for v, keep in zip(b_q_vals, mask) if keep], dtype=float
+        )
         yt = y_true[mask]
         ym = y_model[mask]
         rv = realized_var[mask]
 
-        mae_diffs = np.abs(yt - ym) - np.abs(yt - b_arr)
+        mae_diffs = np.abs(yt - ym) - np.abs(yt - b_mae_arr)
         mae_diff, mae_ord_ci = ordinary_bootstrap_ci(mae_diffs, n_resamples=n_resamples)
         _, mae_blk_ci = stationary_block_bootstrap_ci(mae_diffs, n_resamples=n_resamples)
         _, _, mae_dm_ci = diebold_mariano_hac_ci(mae_diffs)
 
         q_diffs = _qlike_array(rv, var_scale * (ym * ym)) - _qlike_array(
-            rv, var_scale * (b_arr * b_arr)
+            rv, var_scale * (b_q_arr * b_q_arr)
         )
         q_diff, q_ord_ci = ordinary_bootstrap_ci(q_diffs, n_resamples=n_resamples)
         _, q_blk_ci = stationary_block_bootstrap_ci(q_diffs, n_resamples=n_resamples)
@@ -444,7 +471,7 @@ def _evaluate_vol_target(
                 baseline_name=b_name,
                 matched_n=matched_n,
                 model_mae=round(float(np.mean(np.abs(yt - ym))), 6),
-                baseline_mae=round(float(np.mean(np.abs(yt - b_arr))), 6),
+                baseline_mae=round(float(np.mean(np.abs(yt - b_mae_arr))), 6),
                 mae_diff=mae_diff,
                 mae_ordinary_ci_95=mae_ord_ci,
                 mae_block_ci_95=mae_blk_ci,
@@ -454,7 +481,7 @@ def _evaluate_vol_target(
                     float(np.mean(_qlike_array(rv, var_scale * (ym * ym)))), 6
                 ),
                 baseline_qlike=round(
-                    float(np.mean(_qlike_array(rv, var_scale * (b_arr * b_arr)))), 6
+                    float(np.mean(_qlike_array(rv, var_scale * (b_q_arr * b_q_arr)))), 6
                 ),
                 qlike_diff=q_diff,
                 qlike_ordinary_ci_95=q_ord_ci,
@@ -526,6 +553,7 @@ def run_volatility_walk_forward(
             primary_verdict="does not beat calibrated ATR",
             recommended_expected_range_source=DEFAULT_EXPECTED_RANGE_SOURCE,
             multiple_comparisons_note=multi_note,
+            calibration_scales={},
             abs_ret_report=None,
             hl_range_report=None,
         )
@@ -543,9 +571,19 @@ def run_volatility_walk_forward(
     atr_abs_base: list[float | None] = []
     ewma_abs_base: list[float | None] = []
 
-    vix_hl_base: list[float | None] = []
-    atr_hl_base: list[float | None] = []
-    ewma_hl_base: list[float | None] = []
+    vix_hl_mae_base: list[float | None] = []
+    vix_hl_q_base: list[float | None] = []
+    atr_hl_mae_base: list[float | None] = []
+    atr_hl_q_base: list[float | None] = []
+    ewma_hl_mae_base: list[float | None] = []
+    ewma_hl_q_base: list[float | None] = []
+
+    atr_hl_mean_hist: list[float] = []
+    atr_hl_qlike_hist: list[float] = []
+    ewma_hl_mean_hist: list[float] = []
+    ewma_hl_qlike_hist: list[float] = []
+    vix_hl_mean_hist: list[float] = []
+    vix_hl_qlike_hist: list[float] = []
 
     eval_cursor = min_train_bars + total_gap
     fold_count = 0
@@ -574,15 +612,30 @@ def run_volatility_walk_forward(
         m_hl.fit(x_train, np.asarray([s.y_hl for s in train_slice], dtype=float))
         p_hl = m_hl.predict(x_eval)
 
-        # Training-window ONLY scale calibrations for trailing_atr and india_vix_implied
+        # Training-window ONLY scale calibrations (zero look-ahead)
         atr_abs_scale = _calibrate_positive_ratio(
             [s.y_abs for s in train_slice],
             [s.atr_hl for s in train_slice],
             fallback=SQRT_2_OVER_PI / SQRT_4_LN_2,
         )
-        atr_hl_scale = _calibrate_positive_ratio(
+        atr_hl_mean_s = _calibrate_positive_ratio(
             [s.y_hl for s in train_slice],
             [s.atr_hl for s in train_slice],
+            fallback=1.0,
+        )
+        atr_hl_q_s = _calibrate_qlike_scale(
+            [s.y_hl for s in train_slice],
+            [s.atr_hl for s in train_slice],
+            fallback=1.0,
+        )
+        ewma_hl_mean_s = _calibrate_positive_ratio(
+            [s.y_hl for s in train_slice],
+            [s.ewma_hl for s in train_slice],
+            fallback=1.0,
+        )
+        ewma_hl_q_s = _calibrate_qlike_scale(
+            [s.y_hl for s in train_slice],
+            [s.ewma_hl for s in train_slice],
             fallback=1.0,
         )
         vix_train = [s for s in train_slice if s.vix_sigma is not None]
@@ -591,11 +644,23 @@ def run_volatility_walk_forward(
             [float(s.vix_sigma) for s in vix_train],
             fallback=SQRT_2_OVER_PI,
         )
-        vix_hl_scale = _calibrate_positive_ratio(
+        vix_hl_mean_s = _calibrate_positive_ratio(
             [s.y_hl for s in vix_train],
             [float(s.vix_sigma) for s in vix_train],
             fallback=SQRT_4_LN_2,
         )
+        vix_hl_q_s = _calibrate_qlike_scale(
+            [s.y_hl for s in vix_train],
+            [float(s.vix_sigma) for s in vix_train],
+            fallback=SQRT_4_LN_2,
+        )
+
+        atr_hl_mean_hist.append(atr_hl_mean_s)
+        atr_hl_qlike_hist.append(atr_hl_q_s)
+        ewma_hl_mean_hist.append(ewma_hl_mean_s)
+        ewma_hl_qlike_hist.append(ewma_hl_q_s)
+        vix_hl_mean_hist.append(vix_hl_mean_s)
+        vix_hl_qlike_hist.append(vix_hl_q_s)
 
         for k, s in enumerate(eval_slice):
             y_abs_true.append(s.y_abs)
@@ -608,11 +673,16 @@ def run_volatility_walk_forward(
 
             y_hl_true.append(s.y_hl)
             y_hl_pred.append(float(p_hl[k]))
-            vix_hl_base.append(
-                max(EPS_PCT, s.vix_sigma * vix_hl_scale) if s.vix_sigma is not None else None
+            vix_hl_mae_base.append(
+                max(EPS_PCT, s.vix_sigma * vix_hl_mean_s) if s.vix_sigma is not None else None
             )
-            atr_hl_base.append(max(EPS_PCT, s.atr_hl * atr_hl_scale))
-            ewma_hl_base.append(s.ewma_hl)
+            vix_hl_q_base.append(
+                max(EPS_PCT, s.vix_sigma * vix_hl_q_s) if s.vix_sigma is not None else None
+            )
+            atr_hl_mae_base.append(max(EPS_PCT, s.atr_hl * atr_hl_mean_s))
+            atr_hl_q_base.append(max(EPS_PCT, s.atr_hl * atr_hl_q_s))
+            ewma_hl_mae_base.append(max(EPS_PCT, s.ewma_hl * ewma_hl_mean_s))
+            ewma_hl_q_base.append(max(EPS_PCT, s.ewma_hl * ewma_hl_q_s))
 
         fold_count += 1
         eval_cursor = eval_end
@@ -621,7 +691,12 @@ def run_volatility_walk_forward(
         target="abs_ret",
         y_true=np.asarray(y_abs_true, dtype=float),
         y_model=np.asarray(y_abs_pred, dtype=float),
-        baselines={
+        baselines_mae={
+            "india_vix_implied": vix_abs_base,
+            "trailing_atr": atr_abs_base,
+            "ewma": ewma_abs_base,
+        },
+        baselines_qlike={
             "india_vix_implied": vix_abs_base,
             "trailing_atr": atr_abs_base,
             "ewma": ewma_abs_base,
@@ -633,10 +708,15 @@ def run_volatility_walk_forward(
         target="hl_range",
         y_true=np.asarray(y_hl_true, dtype=float),
         y_model=np.asarray(y_hl_pred, dtype=float),
-        baselines={
-            "india_vix_implied": vix_hl_base,
-            "trailing_atr": atr_hl_base,
-            "ewma": ewma_hl_base,
+        baselines_mae={
+            "india_vix_implied": vix_hl_mae_base,
+            "trailing_atr": atr_hl_mae_base,
+            "ewma": ewma_hl_mae_base,
+        },
+        baselines_qlike={
+            "india_vix_implied": vix_hl_q_base,
+            "trailing_atr": atr_hl_q_base,
+            "ewma": ewma_hl_q_base,
         },
         fold_count=fold_count,
         n_resamples=n_resamples,
@@ -651,6 +731,18 @@ def run_volatility_walk_forward(
         "beats calibrated ATR" if beats_primary else "does not beat calibrated ATR"
     )
     rec_source = "har_log_ridge" if beats_primary else "calibrated_trailing_atr"
+    scales_summary = {
+        "atr_hl_mean_scale_last": round(atr_hl_mean_hist[-1], 4),
+        "atr_hl_qlike_scale_last": round(atr_hl_qlike_hist[-1], 4),
+        "atr_hl_qlike_scale_fold_mean": round(sum(atr_hl_qlike_hist) / len(atr_hl_qlike_hist), 4),
+        "ewma_hl_mean_scale_last": round(ewma_hl_mean_hist[-1], 4),
+        "ewma_hl_qlike_scale_last": round(ewma_hl_qlike_hist[-1], 4),
+        "ewma_hl_qlike_scale_fold_mean": round(
+            sum(ewma_hl_qlike_hist) / len(ewma_hl_qlike_hist), 4
+        ),
+        "vix_hl_mean_scale_last": round(vix_hl_mean_hist[-1], 4),
+        "vix_hl_qlike_scale_last": round(vix_hl_qlike_hist[-1], 4),
+    }
 
     return VolatilityWalkForwardReport(
         exchange=exchange.upper(),
@@ -662,6 +754,7 @@ def run_volatility_walk_forward(
         primary_verdict=primary_verdict,
         recommended_expected_range_source=rec_source,
         multiple_comparisons_note=multi_note,
+        calibration_scales=scales_summary,
         abs_ret_report=abs_report,
         hl_range_report=hl_report,
     )
@@ -679,8 +772,37 @@ class VolatilityPrediction:
     atr_abs_scale: float | None
     atr_hl_scale: float | None
     baselines: dict[str, dict[str, float | None]]
+    india_vix_reference: dict[str, Any] = field(default_factory=dict)
     har_shadow_only: bool = True
     verdict_note: str = "calibrated_trailing_atr_active_har_shadow_only"
+
+
+def _unavailable_vix_reference(
+    freshness: str,
+    *,
+    reason_override: str | None = None,
+) -> dict[str, Any]:
+    if reason_override is not None:
+        reason = reason_override
+    elif freshness in {"SIMULATED", "STALE", "DELAYED"}:
+        reason = f"India VIX feed is {freshness} (live provider feed required)"
+    else:
+        reason = "Provider has no LIVE India VIX quote"
+    return {
+        "status": "UNAVAILABLE",
+        "reason": reason,
+        "provider_freshness": freshness,
+        "vix_spot": None,
+        "daily_sigma_pct": None,
+        "implied_abs_ret_pct": None,
+        "implied_hl_range_pct": None,
+        "implied_hl_range_qlike_pct": None,
+        "abs_scale": None,
+        "hl_mean_scale": None,
+        "hl_qlike_scale": None,
+        "calibration_basis": None,
+        "vix_history_n": 0,
+    }
 
 
 def predict_next_day_volatility(
@@ -689,6 +811,7 @@ def predict_next_day_volatility(
     tradingsymbol: str,
     bars: Sequence[Bar],
     india_vix_value: float | None = None,
+    india_vix_freshness: str = "UNAVAILABLE",
     india_vix_by_date: Mapping[date, float] | None = None,
     calendar: EventsCalendar | None = None,
     min_train_bars: int = 60,
@@ -697,6 +820,11 @@ def predict_next_day_volatility(
     har_shadow_only: bool = True,
 ) -> VolatilityPrediction:
     """Compute calibrated ATR active range + shadow HAR log-Ridge volatility predictions."""
+    vix_live = (
+        india_vix_freshness == "LIVE"
+        and india_vix_value is not None
+        and float(india_vix_value) > 0
+    )
     ordered = sorted(valid_bars(bars), key=lambda b: b.open_time)
     if len(ordered) < min_train_bars + 26:
         return VolatilityPrediction(
@@ -710,11 +838,17 @@ def predict_next_day_volatility(
             atr_abs_scale=None,
             atr_hl_scale=None,
             baselines={},
+            india_vix_reference=_unavailable_vix_reference(
+                india_vix_freshness,
+                reason_override="Insufficient daily bar history to calibrate daily move"
+                if vix_live
+                else None,
+            ),
             har_shadow_only=har_shadow_only,
         )
 
-    vix_map = dict(india_vix_by_date or {})
-    if india_vix_value is not None:
+    vix_map = dict(india_vix_by_date or {}) if vix_live else {}
+    if vix_live and india_vix_value is not None:
         vix_map[ordered[-1].open_time.astimezone(IST).date()] = float(india_vix_value)
 
     samples = _build_vol_samples(
@@ -736,6 +870,12 @@ def predict_next_day_volatility(
             atr_abs_scale=None,
             atr_hl_scale=None,
             baselines={},
+            india_vix_reference=_unavailable_vix_reference(
+                india_vix_freshness,
+                reason_override="Insufficient daily volatility samples to calibrate daily move"
+                if vix_live
+                else None,
+            ),
             har_shadow_only=har_shadow_only,
         )
 
@@ -775,6 +915,10 @@ def predict_next_day_volatility(
             atr_abs_scale=None,
             atr_hl_scale=None,
             baselines={},
+            india_vix_reference=_unavailable_vix_reference(
+                india_vix_freshness,
+                reason_override="ATR or EWMA unavailable at latest bar" if vix_live else None,
+            ),
             har_shadow_only=har_shadow_only,
         )
 
@@ -835,20 +979,49 @@ def predict_next_day_volatility(
     atr_abs = round(max(EPS_PCT, atr_hl_raw * atr_abs_scale), 4)
     atr_hl = round(max(EPS_PCT, atr_hl_raw * atr_hl_scale), 4)
 
-    vix_train = [s for s in samples if s.vix_sigma is not None]
-    vix_abs_scale = _calibrate_positive_ratio(
-        [s.y_abs for s in vix_train],
-        [float(s.vix_sigma) for s in vix_train],
-        fallback=SQRT_2_OVER_PI,
-    )
-    vix_hl_scale = _calibrate_positive_ratio(
-        [s.y_hl for s in vix_train],
-        [float(s.vix_sigma) for s in vix_train],
-        fallback=SQRT_4_LN_2,
-    )
-    vix_sigma_now = float(vix_now) / SQRT_252 if vix_now is not None else None
-    vix_abs = round(max(EPS_PCT, vix_sigma_now * vix_abs_scale), 4) if vix_sigma_now else None
-    vix_hl = round(max(EPS_PCT, vix_sigma_now * vix_hl_scale), 4) if vix_sigma_now else None
+    if vix_live and vix_now is not None and vix_now > 0:
+        vix_train = [s for s in samples if s.vix_sigma is not None]
+        vix_abs_scale = _calibrate_positive_ratio(
+            [s.y_abs for s in vix_train],
+            [float(s.vix_sigma) for s in vix_train],
+            fallback=SQRT_2_OVER_PI,
+        )
+        vix_hl_scale = _calibrate_positive_ratio(
+            [s.y_hl for s in vix_train],
+            [float(s.vix_sigma) for s in vix_train],
+            fallback=SQRT_4_LN_2,
+        )
+        vix_hl_qlike_scale = _calibrate_qlike_scale(
+            [s.y_hl for s in vix_train],
+            [float(s.vix_sigma) for s in vix_train],
+            fallback=SQRT_4_LN_2,
+        )
+        vix_sigma_now = float(vix_now) / SQRT_252
+        vix_abs = round(max(EPS_PCT, vix_sigma_now * vix_abs_scale), 4)
+        vix_hl = round(max(EPS_PCT, vix_sigma_now * vix_hl_scale), 4)
+        vix_hl_qlike = round(max(EPS_PCT, vix_sigma_now * vix_hl_qlike_scale), 4)
+        cal_basis = (
+            "historical_vix_bars" if len(vix_train) >= 5 else "gaussian_scaling_no_vix_history"
+        )
+        vix_ref: dict[str, Any] = {
+            "status": "LIVE",
+            "reason": None,
+            "provider_freshness": "LIVE",
+            "vix_spot": round(float(vix_now), 4),
+            "daily_sigma_pct": round(vix_sigma_now, 4),
+            "implied_abs_ret_pct": vix_abs,
+            "implied_hl_range_pct": vix_hl,
+            "implied_hl_range_qlike_pct": vix_hl_qlike,
+            "abs_scale": round(vix_abs_scale, 4),
+            "hl_mean_scale": round(vix_hl_scale, 4),
+            "hl_qlike_scale": round(vix_hl_qlike_scale, 4),
+            "calibration_basis": cal_basis,
+            "vix_history_n": len(vix_train),
+        }
+    else:
+        vix_abs = None
+        vix_hl = None
+        vix_ref = _unavailable_vix_reference(india_vix_freshness)
 
     use_har = expected_range_source == "har_log_ridge" and not har_shadow_only
     active_abs = har_abs if use_har else atr_abs
@@ -872,5 +1045,6 @@ def predict_next_day_volatility(
                 "hl_range_pct": round(SQRT_4_LN_2 * ewma_val, 4),
             },
         },
+        india_vix_reference=vix_ref,
         har_shadow_only=har_shadow_only,
     )

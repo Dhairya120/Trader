@@ -505,14 +505,36 @@ class MemoryStore:
 
 
 class PostgresStore(MemoryStore):
-    """Same calls as memory, with Phase 1 tables persisted to TimescaleDB."""
+    """Same calls as memory, with core tables persisted to PostgreSQL/TimescaleDB."""
 
     kind = "postgres"
 
-    def __init__(self, conn) -> None:
+    def __init__(
+        self,
+        conn,
+        *,
+        ledger_conn=None,
+        ledger_role: str | None = None,
+        ledger_conn_error: str | None = None,
+    ) -> None:
         self.conn = conn
+        self.ledger_conn = ledger_conn
+        self.ledger_role = ledger_role
+        self.ledger_conn_error = ledger_conn_error
         super().__init__()
         self._reload_ids()
+
+    def close(self) -> None:
+        if self.ledger_conn is not None and self.ledger_conn is not self.conn:
+            try:
+                self.ledger_conn.close()
+            except Exception:
+                pass
+        if self.conn is not None:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
 
     def upsert_instruments(self, records: list[InstrumentRecord]) -> None:
         if not records:

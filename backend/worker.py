@@ -101,6 +101,9 @@ def main() -> None:
                 scheduler_state=outlook_sched,
                 outlook_config=outlook_config,
                 events_calendar=events_calendar,
+                stale_index_seconds=settings.stale_index_seconds,
+                stale_equity_seconds=settings.stale_equity_seconds,
+                unavailable_seconds=settings.unavailable_seconds,
             )
             if outlook_res["actions"]:
                 log.info("Outlook cycle: %s", outlook_res["actions"])
