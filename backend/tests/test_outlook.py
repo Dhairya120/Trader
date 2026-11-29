@@ -1619,3 +1619,195 @@ def test_resolver_handles_utc_returned_midnight_ist_daily_bars():
     assert out.entry_price == 25050.0
     assert out.exit_price == 25200.0
     assert out.realised_class == "UP"
+
+
+def test_stage4_to_6_news_tilt_exclusions_isolation_and_outlook_explain():
+    """Verify cluster dedupe, RUMOUR/stale exclusion, zero probability/setup leak, and Stage 6."""
+    import inspect
+    from datetime import UTC
+
+    from app.config import Settings
+    from app.main import create_app
+    from app.store import MemoryStore
+    from fastapi.testclient import TestClient
+    from market.holidays import load_calendar
+    from news.ingest import NewsItemRecord, compute_content_hash
+    from outlook.news_layer import compute_news_tilt_snapshot, evaluate_news_incremental_value
+    from outlook.service import evaluate_and_log_instrument
+    from providers.factory import build_provider
+    from risk.costs import load_cost_schedule
+    from risk.lockout import DailyRiskState
+    from setups.engine import RiskConfigData, evaluate_setup
+
+    now = datetime(2026, 11, 29, 10, 0, tzinfo=IST)
+    now_utc = now.astimezone(UTC)
+    cfg = load_outlook_config(ROOT / "config" / "outlook.yaml")
+    cal = load_events_calendar(ROOT / "config" / "events.yaml")
+    sess_cal = load_calendar(ROOT / "config" / "market_holidays.yaml")
+
+    # 1. Two syndicated feeds cover same RBI surplus decision + 1 rumour + 1 stale item
+    it1 = NewsItemRecord(
+        source="RBI Press Releases",
+        source_tier="official",
+        classification="FACT",
+        url="https://rbi.org.in/pr/1",
+        title="RBI announces liquidity surplus measure and repo rate cut",
+        body="Official release.",
+        published_at=now_utc - timedelta(hours=1),
+        fetched_at=now_utc,
+        content_hash=compute_content_hash("RBI announces liquidity surplus cut", None),
+    )
+    it_dup = NewsItemRecord(
+        source="PIB India",
+        source_tier="official",
+        classification="FACT",
+        url="https://pib.gov.in/pr/1",
+        title="RBI announces liquidity surplus measure and repo rate cut",
+        body="Official release.",
+        published_at=now_utc - timedelta(hours=1, minutes=5),
+        fetched_at=now_utc,
+        content_hash=compute_content_hash("RBI announces liquidity surplus cut dup", None),
+    )
+    it_rumour = NewsItemRecord(
+        source="Unverified Blog",
+        source_tier="social_unverified",
+        classification="RUMOUR",
+        url="https://blog.example/rumour",
+        title="Rumour of emergency hike overnight",
+        body=None,
+        published_at=now_utc - timedelta(minutes=30),
+        fetched_at=now_utc,
+        content_hash=compute_content_hash("Rumour of emergency hike overnight", None),
+    )
+    it_stale = NewsItemRecord(
+        source="RBI Press Releases",
+        source_tier="official",
+        classification="FACT",
+        url="https://rbi.org.in/pr/old",
+        title="Old policy review penalty miss",
+        body=None,
+        published_at=now_utc - timedelta(hours=60),
+        fetched_at=now_utc,
+        content_hash=compute_content_hash("Old policy review penalty miss", None),
+    )
+    tilt_snap = compute_news_tilt_snapshot(
+        news_records=[it1, it_dup, it_rumour, it_stale],
+        intelligence_by_hash={},
+        news_config=cfg.news,
+        horizon="next_session",
+        target_symbol="NIFTY 50",
+        now=now_utc,
+        stale_after_hours=24,
+    )
+    assert tilt_snap["cluster_count"] == 1
+    assert tilt_snap["rumour_excluded_count"] == 1
+    assert tilt_snap["stale_excluded_count"] == 1
+    assert tilt_snap["in_probability"] is False
+    assert -1.0 <= tilt_snap["tilt"] <= 1.0
+    assert tilt_snap["tilt"] > 0.0
+
+    # Paired incremental test requires N >= min_paired_test_n before any promotion
+    paired = evaluate_news_incremental_value(
+        baseline_loglosses=[1.0] * 20,
+        news_augmented_loglosses=[0.8] * 20,
+        min_paired_test_n=100,
+    )
+    assert paired["status"] == "PROVISIONAL"
+    assert paired["proven_incremental_edge"] is False
+
+    # 2. News tilt NEVER alters shadow model probabilities or setup engine output
+    bars = _make_daily_bars(80)
+    res_pos = evaluate_and_log_instrument(
+        store=None,
+        exchange="NSE",
+        tradingsymbol="NIFTY 50",
+        horizon="next_session",
+        now=now,
+        bars=bars,
+        nifty_bars=None,
+        bank_bars=None,
+        data_freshness="LIVE",
+        outlook_config=cfg,
+        events_calendar=cal,
+        session_calendar=sess_cal,
+        news_tilt=0.95,
+        persist=False,
+    )
+    res_neg = evaluate_and_log_instrument(
+        store=None,
+        exchange="NSE",
+        tradingsymbol="NIFTY 50",
+        horizon="next_session",
+        now=now,
+        bars=bars,
+        nifty_bars=None,
+        bank_bars=None,
+        data_freshness="LIVE",
+        outlook_config=cfg,
+        events_calendar=cal,
+        session_calendar=sess_cal,
+        news_tilt=-0.95,
+        persist=False,
+    )
+    assert res_pos["diagnostics"]["shadow_direction_model"]["probs"] == (
+        res_neg["diagnostics"]["shadow_direction_model"]["probs"]
+    )
+    assert cfg.gating.outlook_filter_enabled is False
+    sig_params = set(inspect.signature(evaluate_setup).parameters)
+    assert "news_tilt" not in sig_params
+    assert "outlook" not in sig_params
+    setup_eval = evaluate_setup(
+        exchange="NSE",
+        tradingsymbol="NIFTY 50",
+        bars=bars,
+        style="swing",
+        setup_type="breakout",
+        holding_period="3-10 days",
+        lot_size=1,
+        freshness="LIVE",
+        session_state="OPEN",
+        risk_config=RiskConfigData(),
+        daily_risk_state=DailyRiskState(session_date=now.date()),
+        open_positions_count=0,
+        costs=load_cost_schedule(ROOT / "config" / "costs.yaml"),
+        now=now,
+    )
+    assert setup_eval.setup_type == "breakout"
+
+    # 3. API integration: /api/news, /api/outlook/explain, /api/diagnostics/llm
+    settings = Settings(
+        _env_file=None,
+        app_env="development",
+        data_provider="simulated",
+        app_secret="test-secret",
+        llm_provider="mock",
+        llm_model="mock-deterministic-v1",
+    )
+    store = MemoryStore()
+    store.save_news_items([it1, it_rumour, it_stale])
+    provider = build_provider(settings)
+    with TestClient(create_app(settings, store, provider)) as client:
+        n_resp = client.get("/api/news")
+        assert n_resp.status_code == 200
+        ndata = n_resp.json()
+        assert len(ndata["active_items"]) == 1
+        assert len(ndata["excluded_items"]) == 2
+        assert ndata["llm_status"] == "ACTIVE"
+
+        exp_resp = client.post(
+            "/api/outlook/explain",
+            params={"exchange": "NSE", "tradingsymbol": "NIFTY 50", "horizon": "next_session"},
+        )
+        assert exp_resp.status_code == 200
+        edata = exp_resp.json()
+        assert edata["edge_status"] == "NO_PROVEN_EDGE"
+        assert edata["direction_mode"] == "CONTEXT_ONLY"
+        assert edata["explanation_source"] == "AI"
+        assert edata["output"]["drivers"]
+
+        diag_resp = client.get("/api/diagnostics/llm")
+        assert diag_resp.status_code == 200
+        ddata = diag_resp.json()
+        assert ddata["llm_configured"] is True
+        assert ddata["today_usage"]
+        assert ddata["recent_audit_logs"]

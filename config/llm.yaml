@@ -1,0 +1,141 @@
+# Stage C LLM provider configuration (date read: 2026-11-29).
+# Official docs references: docs/integrations/llm.md
+date_read: "2026-11-29"
+provider_order:
+  - gemini
+  - groq
+
+safety:
+  temperature: 0.0
+  timeout_seconds: 30.0
+  max_retries_on_429: 2
+  backoff_base_seconds: 1.5
+  backoff_max_seconds: 12.0
+  max_schema_retries: 1
+  per_run_cap: 15
+  cache_enabled: true
+  cache_ttl_hours: 72
+  never_relabel_cached_item: true
+
+providers:
+  gemini:
+    enabled: true
+    interface: openai_compatible
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    chat_completions_path: "/chat/completions"
+    docs_url: "https://ai.google.dev/gemini-api/docs/openai"
+    structured_output_docs_url: "https://ai.google.dev/gemini-api/docs/structured-output"
+    rate_limits_url: "https://ai.google.dev/gemini-api/docs/rate-limits"
+    date_read: "2026-11-29"
+    default_model: "gemini-3.5-flash-lite"
+    fallback_models:
+      - "gemini-3.6-flash"
+    structured_output:
+      mode: json_object
+      supports_json_schema: true
+      strict_schema_default: false
+    free_tier_limits:
+      rpm: 15
+      rpd: 1000
+      tpm: 250000
+    configured_safety_limits:
+      rpm: 10
+      daily_budget: 250
+      per_run_cap: 15
+
+  groq:
+    enabled: true
+    interface: openai_compatible
+    base_url: "https://api.groq.com/openai/v1"
+    chat_completions_path: "/chat/completions"
+    docs_url: "https://console.groq.com/docs/openai"
+    structured_output_docs_url: "https://console.groq.com/docs/structured-outputs"
+    rate_limits_url: "https://console.groq.com/docs/rate-limits"
+    date_read: "2026-11-29"
+    default_model: "llama-3.1-8b-instant"
+    fallback_models:
+      - "openai/gpt-oss-20b"
+      - "llama-3.3-70b-versatile"
+    structured_output:
+      mode: json_object
+      supports_json_schema: true
+      strict_schema_default: false
+    free_tier_limits:
+      rpm: 30
+      rpd: 14400
+      tpm: 6000
+      tpd: 500000
+    configured_safety_limits:
+      rpm: 15
+      daily_budget: 400
+      per_run_cap: 15
+
+  openai_compatible:
+    enabled: true
+    interface: openai_compatible
+    base_url: "https://api.openai.com/v1"
+    chat_completions_path: "/chat/completions"
+    docs_url: "https://platform.openai.com/docs/api-reference/chat"
+    rate_limits_url: "https://platform.openai.com/docs/guides/rate-limits"
+    date_read: "2026-11-29"
+    default_model: "gpt-4o-mini"
+    fallback_models: []
+    structured_output:
+      mode: json_object
+      supports_json_schema: true
+      strict_schema_default: false
+    free_tier_limits:
+      rpm: 3
+      rpd: 200
+      tpm: 40000
+    configured_safety_limits:
+      rpm: 3
+      daily_budget: 100
+      per_run_cap: 10
+
+  anthropic:
+    enabled: true
+    interface: anthropic_messages
+    base_url: "https://api.anthropic.com/v1"
+    chat_completions_path: "/messages"
+    docs_url: "https://docs.anthropic.com/en/api/messages"
+    rate_limits_url: "https://docs.anthropic.com/en/api/rate-limits"
+    date_read: "2026-11-29"
+    default_model: "claude-3-5-haiku-latest"
+    fallback_models: []
+    structured_output:
+      mode: prompt_json
+      supports_json_schema: false
+      strict_schema_default: false
+    free_tier_limits:
+      rpm: 5
+      rpd: 200
+      tpm: 20000
+    configured_safety_limits:
+      rpm: 5
+      daily_budget: 100
+      per_run_cap: 10
+
+  mock:
+    enabled: true
+    interface: mock
+    base_url: ""
+    chat_completions_path: ""
+    docs_url: "offline://mock"
+    rate_limits_url: "offline://mock"
+    date_read: "2026-11-29"
+    default_model: "mock-deterministic-v1"
+    fallback_models: []
+    structured_output:
+      mode: json_object
+      supports_json_schema: true
+      strict_schema_default: true
+    free_tier_limits:
+      rpm: 1000
+      rpd: 10000
+      tpm: 1000000
+    configured_safety_limits:
+      rpm: 1000
+      daily_budget: 10000
+      per_run_cap: 100
+

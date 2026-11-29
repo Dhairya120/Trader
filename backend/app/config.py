@@ -37,10 +37,16 @@ class Settings(BaseSettings):
     unavailable_seconds: int = 30
 
     news_stale_hours: int = 24
+    gemini_api_key: str = ""
+    gemini_model: str = ""
+    groq_api_key: str = ""
+    groq_model: str = ""
     llm_provider: str = ""
     llm_model: str = ""
     llm_api_key: str = ""
     llm_base_url: str = ""
+    llm_config_file: str = str(ROOT / "config" / "llm.yaml")
+    llm_per_run_cap: int = 0
 
     frontend_origin: str = "http://127.0.0.1:3000"
     cors_origins: str = ""
@@ -80,3 +86,9 @@ class Settings(BaseSettings):
     @property
     def events_config_path(self) -> Path:
         return ROOT / "config" / "events.yaml"
+
+    @property
+    def llm_config_path(self) -> Path:
+        if self.llm_config_file:
+            return Path(self.llm_config_file)
+        return ROOT / "config" / "llm.yaml"

@@ -908,10 +908,21 @@ export default function Dashboard() {
         </div>
 
         <div className="border border-line bg-panel p-3">
-          <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
-            <strong className="text-xs uppercase tracking-wide text-muted">
-              Official News & Announcements
-            </strong>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+            <div className="flex items-center gap-2">
+              <strong className="text-xs uppercase tracking-wide text-muted">
+                News Intelligence & Official Feeds
+              </strong>
+              <span
+                className={`border px-1.5 py-0.5 text-[10px] ${
+                  news?.llm_status === "ACTIVE"
+                    ? "border-up text-up"
+                    : "border-amber-300 text-amber-300"
+                }`}
+              >
+                {news?.llm_status ?? "LLM not configured"}
+              </span>
+            </div>
             <button
               type="button"
               disabled={newsLoading}
@@ -926,10 +937,10 @@ export default function Dashboard() {
               {news.feed_errors.length} feed(s) failed to respond (no items fabricated).
             </p>
           ) : null}
-          <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto text-xs">
-            {(news?.items ?? []).map((item) => (
+          <ul className="mt-2 max-h-72 space-y-2 overflow-y-auto text-xs">
+            {(news?.active_items ?? news?.items ?? []).map((item) => (
               <li key={item.url} className="border border-line bg-ink p-2">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span
                     className={`border px-1 py-0.5 text-[10px] ${
                       item.classification === "FACT"
@@ -939,33 +950,96 @@ export default function Dashboard() {
                   >
                     {item.classification}
                   </span>
-                  <span className="text-muted">{item.source}</span>
-                  <span className="text-muted">· {item.age_hours}h ago</span>
-                  {item.is_stale ? (
-                    <span className="text-amber-300">STALE (&gt;{news?.stale_after_hours}h)</span>
+                  <span
+                    className={`border px-1 py-0.5 text-[10px] ${
+                      item.explanation_source === "AI"
+                        ? "border-sky-400 text-sky-300"
+                        : "border-line text-muted"
+                    }`}
+                  >
+                    {item.explanation_source ?? "RULE_BASED"}
+                  </span>
+                  {item.sentiment ? (
+                    <span
+                      className={`border px-1 py-0.5 text-[10px] ${
+                        item.sentiment === "positive"
+                          ? "border-up text-up"
+                          : item.sentiment === "negative"
+                            ? "border-down text-down"
+                            : "border-line text-muted"
+                      }`}
+                    >
+                      {item.sentiment} ({item.potential_impact ?? "low"})
+                    </span>
                   ) : null}
+                  {item.category ? (
+                    <span className="text-[10px] text-muted">{item.category}</span>
+                  ) : null}
+                  <span className="text-muted">· {item.source}</span>
+                  <span className="text-muted">· {item.age_hours}h ago</span>
                 </div>
                 <a
                   href={item.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-1 block underline-offset-2 hover:underline"
+                  className="mt-1 block font-medium underline-offset-2 hover:underline"
                 >
                   {item.title}
                 </a>
+                {item.affected_assets?.length ? (
+                  <div className="mt-1 text-[11px] text-muted">
+                    Assets: {item.affected_assets.join(", ")} ·{" "}
+                    {new Date(item.published_at).toLocaleString("en-IN", {
+                      timeZone: "Asia/Kolkata",
+                    })}{" "}
+                    IST
+                  </div>
+                ) : null}
+                {item.short_term_impact || item.long_term_impact ? (
+                  <div className="mt-1 space-y-0.5 text-[11px] text-muted">
+                    {item.short_term_impact ? <div>Short-term: {item.short_term_impact}</div> : null}
+                    {item.long_term_impact ? <div>Long-term: {item.long_term_impact}</div> : null}
+                    {item.explanation ? <div>Note: {item.explanation}</div> : null}
+                  </div>
+                ) : null}
               </li>
             ))}
-            {(news?.items ?? []).length === 0 ? (
-              <li className="text-muted">No cached news yet. Click Refresh feeds to pull RSS.</li>
+            {(news?.active_items ?? news?.items ?? []).length === 0 ? (
+              <li className="text-muted">
+                No active eligible tier-1/2 FACT items yet. Click Refresh feeds to pull RSS.
+              </li>
             ) : null}
           </ul>
+          {news?.excluded_items?.length ? (
+            <div className="mt-3 border-t border-line pt-2">
+              <div className="text-[11px] uppercase tracking-wide text-amber-300">
+                Excluded from News Tilt ({news.excluded_items.length} RUMOUR / Stale)
+              </div>
+              <ul className="mt-1 max-h-32 space-y-1 overflow-y-auto text-[11px] text-muted">
+                {news.excluded_items.map((item) => (
+                  <li key={`excl-${item.url}`} className="border border-line bg-ink px-2 py-1">
+                    <span className="text-amber-300">[{item.excluded_reason ?? "EXCLUDED"}]</span>{" "}
+                    {item.source} ({item.age_hours}h ago) —{" "}
+                    <a href={item.url} target="_blank" rel="noreferrer" className="underline">
+                      {item.title}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </div>
 
         <div className="border border-line bg-panel p-3">
           <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
-            <strong className="text-xs uppercase tracking-wide text-muted">
-              AI Grounded Market Summary
-            </strong>
+            <div className="flex items-center gap-2">
+              <strong className="text-xs uppercase tracking-wide text-muted">
+                AI Grounded Market Summary
+              </strong>
+              <span className="border border-amber-300 px-1.5 py-0.5 text-[10px] text-amber-300">
+                {aiResult?.output?.edge_status ?? "NO_PROVEN_EDGE"} · CONTEXT ONLY
+              </span>
+            </div>
             <div className="flex gap-2">
               {aiResult?.facts ? (
                 <button
@@ -993,7 +1067,9 @@ export default function Dashboard() {
                   freshness={aiResult.status === "OK" ? "LIVE" : "UNAVAILABLE"}
                 />
                 <span className="text-muted">
-                  {aiResult.provider ? `${aiResult.provider}:${aiResult.model}` : "No LLM active"}
+                  {aiResult.provider
+                    ? `${aiResult.provider}:${aiResult.model}`
+                    : aiResult.llm_status ?? "LLM not configured"}
                 </span>
               </div>
               {aiResult.reason ? <p className="text-amber-300">{aiResult.reason}</p> : null}

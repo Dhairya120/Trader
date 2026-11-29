@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from backtest.adjustments import CorporateActionRecord
@@ -81,6 +81,11 @@ class MemoryStore:
         self.corporate_actions: dict[int, list[CorporateActionRecord]] = {}
         self.budget_usage: dict[tuple[str, date], dict[str, int]] = {}
         self.history_gaps: list[dict] = []
+        self.news_intelligence: dict[str, dict] = {}
+        self.llm_cache: dict[str, dict] = {}
+        self.llm_budget_usage: dict[tuple[str, date], dict[str, int]] = {}
+        self.llm_audit_logs: list[dict] = []
+        self._next_llm_audit_id = 1
         self.ensure_watchlist()
 
     def upsert_instruments(self, records: list[InstrumentRecord]) -> None:
@@ -552,6 +557,120 @@ class MemoryStore:
         raise LedgerRequiresPostgresError(
             "Market Outlook append-only ledger requires PostgreSQL/TimescaleDB (no MemoryStore)."
         )
+
+    def load_news_intelligence(self, content_hashes: list[str] | None = None) -> dict[str, dict]:
+        if content_hashes is None:
+            return {k: dict(v) for k, v in self.news_intelligence.items()}
+        wanted = set(content_hashes)
+        return {k: dict(v) for k, v in self.news_intelligence.items() if k in wanted}
+
+    def save_news_intelligence(self, records: list[dict]) -> int:
+        inserted = 0
+        for rec in records:
+            ch = str(rec["content_hash"])
+            if ch in self.news_intelligence:
+                continue
+            self.news_intelligence[ch] = dict(rec)
+            inserted += 1
+        return inserted
+
+    def load_llm_cache(self, cache_key: str) -> dict | None:
+        hit = self.llm_cache.get(cache_key)
+        return dict(hit) if hit is not None else None
+
+    def save_llm_cache(
+        self,
+        *,
+        cache_key: str,
+        task_type: str,
+        content_hash: str,
+        provider: str,
+        model: str,
+        response_json: dict,
+        raw_output: str,
+        input_fact_ids: list[str],
+    ) -> None:
+        self.llm_cache[cache_key] = {
+            "cache_key": cache_key,
+            "task_type": task_type,
+            "content_hash": content_hash,
+            "provider": provider,
+            "model": model,
+            "response_json": dict(response_json),
+            "raw_output": raw_output,
+            "input_fact_ids": list(input_fact_ids),
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+
+    def load_llm_budget_usage(self, provider: str, usage_date: date) -> dict[str, int]:
+        cur = self.llm_budget_usage.get((provider, usage_date))
+        if cur is None:
+            return {
+                "requests_count": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "errors_count": 0,
+                "fallbacks_count": 0,
+                "cache_hits_count": 0,
+            }
+        return dict(cur)
+
+    def record_llm_budget_usage(
+        self,
+        *,
+        provider: str,
+        usage_date: date,
+        requests: int = 0,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        total_tokens: int = 0,
+        errors: int = 0,
+        fallbacks: int = 0,
+        cache_hits: int = 0,
+    ) -> None:
+        cur = self.llm_budget_usage.setdefault(
+            (provider, usage_date),
+            {
+                "requests_count": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "errors_count": 0,
+                "fallbacks_count": 0,
+                "cache_hits_count": 0,
+            },
+        )
+        cur["requests_count"] += int(requests)
+        cur["prompt_tokens"] += int(prompt_tokens)
+        cur["completion_tokens"] += int(completion_tokens)
+        cur["total_tokens"] += int(total_tokens)
+        cur["errors_count"] += int(errors)
+        cur["fallbacks_count"] += int(fallbacks)
+        cur["cache_hits_count"] += int(cache_hits)
+
+    def load_all_llm_usage(self, usage_date: date | None = None) -> list[dict]:
+        rows: list[dict] = []
+        for (prov, udate), stats in sorted(self.llm_budget_usage.items()):
+            if usage_date is not None and udate != usage_date:
+                continue
+            rows.append({"provider": prov, "usage_date": udate.isoformat(), **stats})
+        return rows
+
+    def save_llm_audit_log(self, entry: dict) -> int:
+        aid = self._next_llm_audit_id
+        self._next_llm_audit_id += 1
+        row = {
+            "id": aid,
+            "created_at": datetime.now(UTC).isoformat(),
+            **dict(entry),
+        }
+        self.llm_audit_logs.insert(0, row)
+        self.llm_audit_logs = self.llm_audit_logs[:500]
+        return aid
+
+    def list_llm_audit_logs(self, limit: int = 50) -> list[dict]:
+        return [dict(r) for r in self.llm_audit_logs[:limit]]
 
 
 class PostgresStore(MemoryStore):
@@ -1598,3 +1717,303 @@ class PostgresStore(MemoryStore):
             tuple(params),
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def load_news_intelligence(self, content_hashes: list[str] | None = None) -> dict[str, dict]:
+        if content_hashes is not None and not content_hashes:
+            return {}
+        if content_hashes is None:
+            rows = self.conn.execute(
+                """
+                SELECT content_hash, event_cluster_id, explanation_source, provider, model,
+                       category, affected_assets, impact_direction, sentiment, potential_impact,
+                       short_term_impact, long_term_impact, explanation, surprise, horizon,
+                       supporting_fact_ids, raw_output, labeled_at
+                FROM news_intelligence
+                """
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                """
+                SELECT content_hash, event_cluster_id, explanation_source, provider, model,
+                       category, affected_assets, impact_direction, sentiment, potential_impact,
+                       short_term_impact, long_term_impact, explanation, surprise, horizon,
+                       supporting_fact_ids, raw_output, labeled_at
+                FROM news_intelligence
+                WHERE content_hash = ANY(%s)
+                """,
+                (list(content_hashes),),
+            ).fetchall()
+        out: dict[str, dict] = {}
+        for row in rows:
+            item = dict(row)
+            if item.get("labeled_at") is not None:
+                item["labeled_at"] = item["labeled_at"].isoformat()
+            out[str(item["content_hash"])] = item
+        return out
+
+    def save_news_intelligence(self, records: list[dict]) -> int:
+        import json
+
+        if not records:
+            return 0
+        inserted = 0
+        for rec in records:
+            cur = self.conn.execute(
+                """
+                INSERT INTO news_intelligence (
+                  content_hash, event_cluster_id, explanation_source, provider, model,
+                  category, affected_assets, impact_direction, sentiment, potential_impact,
+                  short_term_impact, long_term_impact, explanation, surprise, horizon,
+                  supporting_fact_ids, raw_output
+                )
+                VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s)
+                ON CONFLICT (content_hash) DO NOTHING
+                """,
+                (
+                    rec["content_hash"],
+                    rec["event_cluster_id"],
+                    rec["explanation_source"],
+                    rec.get("provider"),
+                    rec.get("model"),
+                    rec["category"],
+                    json.dumps(rec.get("affected_assets") or []),
+                    int(rec["impact_direction"]),
+                    rec["sentiment"],
+                    rec["potential_impact"],
+                    rec["short_term_impact"],
+                    rec["long_term_impact"],
+                    rec["explanation"],
+                    rec["surprise"],
+                    rec["horizon"],
+                    json.dumps(rec.get("supporting_fact_ids") or []),
+                    rec.get("raw_output"),
+                ),
+            )
+            if cur.rowcount:
+                inserted += 1
+        super().save_news_intelligence(records)
+        return inserted
+
+    def load_llm_cache(self, cache_key: str) -> dict | None:
+        row = self.conn.execute(
+            """
+            SELECT cache_key, task_type, content_hash, provider, model,
+                   response_json, raw_output, input_fact_ids, created_at
+            FROM llm_response_cache
+            WHERE cache_key = %s
+            """,
+            (cache_key,),
+        ).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        if out.get("created_at") is not None:
+            out["created_at"] = out["created_at"].isoformat()
+        return out
+
+    def save_llm_cache(
+        self,
+        *,
+        cache_key: str,
+        task_type: str,
+        content_hash: str,
+        provider: str,
+        model: str,
+        response_json: dict,
+        raw_output: str,
+        input_fact_ids: list[str],
+    ) -> None:
+        import json
+
+        self.conn.execute(
+            """
+            INSERT INTO llm_response_cache (
+              cache_key, task_type, content_hash, provider, model,
+              response_json, raw_output, input_fact_ids
+            )
+            VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb)
+            ON CONFLICT (cache_key) DO UPDATE SET
+              provider = EXCLUDED.provider,
+              model = EXCLUDED.model,
+              response_json = EXCLUDED.response_json,
+              raw_output = EXCLUDED.raw_output,
+              input_fact_ids = EXCLUDED.input_fact_ids,
+              created_at = now()
+            """,
+            (
+                cache_key,
+                task_type,
+                content_hash,
+                provider,
+                model,
+                json.dumps(response_json),
+                raw_output,
+                json.dumps(input_fact_ids),
+            ),
+        )
+        super().save_llm_cache(
+            cache_key=cache_key,
+            task_type=task_type,
+            content_hash=content_hash,
+            provider=provider,
+            model=model,
+            response_json=response_json,
+            raw_output=raw_output,
+            input_fact_ids=input_fact_ids,
+        )
+
+    def load_llm_budget_usage(self, provider: str, usage_date: date) -> dict[str, int]:
+        row = self.conn.execute(
+            """
+            SELECT requests_count, prompt_tokens, completion_tokens, total_tokens,
+                   errors_count, fallbacks_count, cache_hits_count
+            FROM llm_budget_usage
+            WHERE provider = %s AND usage_date = %s
+            """,
+            (provider, usage_date),
+        ).fetchone()
+        if row is None:
+            return {
+                "requests_count": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "errors_count": 0,
+                "fallbacks_count": 0,
+                "cache_hits_count": 0,
+            }
+        return {k: int(v) for k, v in dict(row).items()}
+
+    def record_llm_budget_usage(
+        self,
+        *,
+        provider: str,
+        usage_date: date,
+        requests: int = 0,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        total_tokens: int = 0,
+        errors: int = 0,
+        fallbacks: int = 0,
+        cache_hits: int = 0,
+    ) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO llm_budget_usage (
+              provider, usage_date, requests_count, prompt_tokens, completion_tokens,
+              total_tokens, errors_count, fallbacks_count, cache_hits_count, updated_at
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+            ON CONFLICT (provider, usage_date) DO UPDATE SET
+              requests_count = llm_budget_usage.requests_count + EXCLUDED.requests_count,
+              prompt_tokens = llm_budget_usage.prompt_tokens + EXCLUDED.prompt_tokens,
+              completion_tokens = llm_budget_usage.completion_tokens + EXCLUDED.completion_tokens,
+              total_tokens = llm_budget_usage.total_tokens + EXCLUDED.total_tokens,
+              errors_count = llm_budget_usage.errors_count + EXCLUDED.errors_count,
+              fallbacks_count = llm_budget_usage.fallbacks_count + EXCLUDED.fallbacks_count,
+              cache_hits_count = llm_budget_usage.cache_hits_count + EXCLUDED.cache_hits_count,
+              updated_at = now()
+            """,
+            (
+                provider,
+                usage_date,
+                int(requests),
+                int(prompt_tokens),
+                int(completion_tokens),
+                int(total_tokens),
+                int(errors),
+                int(fallbacks),
+                int(cache_hits),
+            ),
+        )
+        super().record_llm_budget_usage(
+            provider=provider,
+            usage_date=usage_date,
+            requests=requests,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            errors=errors,
+            fallbacks=fallbacks,
+            cache_hits=cache_hits,
+        )
+
+    def load_all_llm_usage(self, usage_date: date | None = None) -> list[dict]:
+        if usage_date is None:
+            rows = self.conn.execute(
+                """
+                SELECT provider, usage_date, requests_count, prompt_tokens, completion_tokens,
+                       total_tokens, errors_count, fallbacks_count, cache_hits_count
+                FROM llm_budget_usage
+                ORDER BY usage_date DESC, provider ASC
+                """
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                """
+                SELECT provider, usage_date, requests_count, prompt_tokens, completion_tokens,
+                       total_tokens, errors_count, fallbacks_count, cache_hits_count
+                FROM llm_budget_usage
+                WHERE usage_date = %s
+                ORDER BY provider ASC
+                """,
+                (usage_date,),
+            ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            item["usage_date"] = item["usage_date"].isoformat()
+            out.append(item)
+        return out
+
+    def save_llm_audit_log(self, entry: dict) -> int:
+        import json
+
+        row = self.conn.execute(
+            """
+            INSERT INTO llm_audit_logs (
+              task_type, content_hash, provider, model, fallback_from, status,
+              input_fact_ids, raw_output, error_message,
+              prompt_tokens, completion_tokens, total_tokens, latency_ms
+            )
+            VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)
+            RETURNING id
+            """,
+            (
+                entry["task_type"],
+                entry["content_hash"],
+                entry["provider"],
+                entry["model"],
+                entry.get("fallback_from"),
+                entry["status"],
+                json.dumps(entry.get("input_fact_ids") or []),
+                entry.get("raw_output") or "",
+                entry.get("error_message"),
+                entry.get("prompt_tokens"),
+                entry.get("completion_tokens"),
+                entry.get("total_tokens"),
+                entry.get("latency_ms"),
+            ),
+        ).fetchone()
+        super().save_llm_audit_log(entry)
+        return int(row["id"])
+
+    def list_llm_audit_logs(self, limit: int = 50) -> list[dict]:
+        rows = self.conn.execute(
+            """
+            SELECT id, created_at, task_type, content_hash, provider, model, fallback_from,
+                   status, input_fact_ids, raw_output, error_message,
+                   prompt_tokens, completion_tokens, total_tokens, latency_ms
+            FROM llm_audit_logs
+            ORDER BY id DESC
+            LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            if item.get("created_at") is not None:
+                item["created_at"] = item["created_at"].isoformat()
+            out.append(item)
+        return out

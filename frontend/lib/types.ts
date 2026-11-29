@@ -254,14 +254,34 @@ export type NewsItem = {
   body: string | null;
   published_at: string;
   fetched_at: string;
+  content_hash?: string;
   age_minutes: number;
   age_hours: number;
   is_stale: boolean;
   is_breaking: boolean;
+  event_cluster_id?: string | null;
+  explanation_source?: "AI" | "RULE_BASED";
+  provider?: string | null;
+  model?: string | null;
+  category?: string;
+  affected_assets?: string[];
+  impact_direction?: number;
+  sentiment?: "positive" | "negative" | "neutral";
+  potential_impact?: "high" | "medium" | "low";
+  short_term_impact?: string;
+  long_term_impact?: string;
+  explanation?: string;
+  surprise?: "expected" | "unexpected" | "unknown";
+  horizon?: "intraday" | "days" | "weeks";
+  supporting_fact_ids?: string[];
+  excluded_reason?: string | null;
 };
 
 export type NewsPayload = {
   items: NewsItem[];
+  active_items?: NewsItem[];
+  excluded_items?: NewsItem[];
+  llm_status?: string;
   feed_errors: { feed: string; url: string; error: string }[];
   stale_after_hours: number;
 };
@@ -271,12 +291,16 @@ export type AiSummaryResponse = {
   reason: string | null;
   provider: string | null;
   model: string | null;
+  llm_status?: string;
+  cached?: boolean;
   output: {
     summary: string;
     reasons: { fact_id: string; text: string }[];
     risks: string[];
     what_would_change_the_view: string[];
     missing_or_stale_notice: string | null;
+    edge_status?: string;
+    direction_mode?: string;
   } | null;
   facts: {
     as_of: string;
@@ -488,6 +512,23 @@ export type OutlookContextResponse = {
     status: string;
     tilt: number | null;
     in_probability: boolean;
+    item_count?: number;
+    cluster_count?: number;
+    stale_excluded_count?: number;
+    rumour_excluded_count?: number;
+    top_3_items?: {
+      title: string;
+      source: string;
+      source_tier: string;
+      published_at: string;
+      age_hours: number;
+      url: string;
+      sentiment?: string;
+      explanation_source?: string;
+    }[];
+    excluded_rumour?: { title: string; source: string; age_hours: number; reason: string }[];
+    excluded_stale?: { title: string; source: string; age_hours: number; reason: string }[];
+    note?: string;
   };
   volatility_context: {
     status: string;
@@ -566,6 +607,68 @@ export type OutlookDiagnosticsResponse = OutlookContextResponse & {
     bias_label: string;
     no_call_reason: string | null;
     is_simulated: boolean;
+  }[];
+};
+
+export type OutlookExplainResponse = {
+  status: string;
+  reason: string | null;
+  explanation_source: "AI" | "RULE_BASED";
+  provider: string | null;
+  model: string | null;
+  llm_status?: string;
+  edge_status: string;
+  direction_mode: string;
+  output: {
+    summary: string;
+    drivers: { fact_id: string; text: string }[];
+    risks: string[];
+    what_would_change_the_view: string[];
+    missing_or_stale_notice: string | null;
+    edge_status: string;
+    direction_mode: string;
+  } | null;
+};
+
+export type LlmDiagnosticsResponse = {
+  llm_configured: boolean;
+  status_label: string;
+  configured_providers: {
+    name: string;
+    model: string;
+    interface?: string;
+    base_url?: string;
+    safety_rpm?: number;
+    safety_daily_budget?: number;
+    free_tier_rpm?: number;
+    free_tier_rpd?: number;
+  }[];
+  today_usage: {
+    provider: string;
+    usage_date: string;
+    requests_count: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    errors_count: number;
+    fallbacks_count: number;
+    cache_hits_count: number;
+  }[];
+  recent_audit_logs: {
+    id: number;
+    created_at: string;
+    task_type: string;
+    provider: string;
+    model: string;
+    fallback_from: string | null;
+    status: string;
+    input_fact_ids: string[];
+    raw_output: string;
+    error_message: string | null;
+    prompt_tokens: number | null;
+    completion_tokens: number | null;
+    total_tokens: number | null;
+    latency_ms: number | null;
   }[];
 };
 

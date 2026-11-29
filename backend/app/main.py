@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import unquote, urlparse
 
-from ai.client import LLMClient, build_llm_client, summarize_market
+from ai.client import LLMClient, SafeLLMRouter, build_llm_client, summarize_market
 from ai.facts import build_facts_document
 from backtest.adjustments import CorporateActionRecord, adjust_bars
 from backtest.engine import run_walk_forward
@@ -35,6 +35,8 @@ from market.session import IST, evaluate_session
 from market.universe import resolve
 from news.feeds import load_news_config
 from news.ingest import enrich_news_item, fetch_news_feeds
+from news.intelligence import process_news_intelligence
+from outlook.explain import explain_market_outlook
 from outlook.ledger import LedgerRequiresPostgresError, list_forecasts
 from outlook.resolver import resolve_due_forecasts
 from outlook.scorecard import load_scorecard
@@ -240,7 +242,7 @@ def create_app(
         else:
             app.state.provider = provider
         if llm_client is None:
-            app.state.llm_client = _safe_llm_client(settings)
+            app.state.llm_client = _safe_llm_client(settings, store=app.state.store)
         else:
             app.state.llm_client = llm_client
         _init_provider_runtime(app)
@@ -557,8 +559,10 @@ def create_app(
 
     @app.get("/api/news")
     def get_news(limit: int = 30):
+        enriched = _enriched_news(app, limit=limit, allow_llm=False)
         return {
-            "items": _enriched_news(app, limit=limit),
+            **_split_news_buckets(enriched),
+            "llm_status": _llm_status_label(app.state.llm_client),
             "feed_errors": app.state.feed_errors,
             "stale_after_hours": app.state.settings.news_stale_hours,
         }
@@ -568,11 +572,13 @@ def create_app(
         records, errors = fetch_news_feeds(app.state.news_config.feeds)
         inserted = app.state.store.save_news_items(records)
         app.state.feed_errors = errors
+        enriched = _enriched_news(app, allow_llm=True)
         return {
             "inserted": inserted,
             "total_fetched": len(records),
             "feed_errors": errors,
-            "items": _enriched_news(app),
+            "llm_status": _llm_status_label(app.state.llm_client),
+            **_split_news_buckets(enriched),
         }
 
     @app.get("/api/ai/facts")
@@ -591,8 +597,12 @@ def create_app(
         sym_clean = body.tradingsymbol.strip().upper()
         tf = body.timeframe if body.timeframe in VALID_TIMEFRAMES else "1d"
         facts = _build_ai_facts(app, ex_clean, sym_clean, tf)
-        result = summarize_market(app.state.llm_client, facts)
-        return {**result, "facts": facts}
+        result = summarize_market(app.state.llm_client, facts, store=app.state.store)
+        return {
+            **result,
+            "llm_status": _llm_status_label(app.state.llm_client),
+            "facts": facts,
+        }
 
     @app.get("/api/risk/config")
     def get_risk_config():
@@ -1190,6 +1200,7 @@ def create_app(
             quote_india_vix=vix_val,
             india_vix_freshness=vix_freshness,
             india_vix_by_date=vix_by_date,
+            stale_after_hours=app.state.settings.news_stale_hours,
             persist=persist,
         )
 
@@ -1294,6 +1305,40 @@ def create_app(
             return {"status": "POSTGRES_ACTIVE", **summary}
         except LedgerRequiresPostgresError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @app.post("/api/outlook/explain")
+    def explain_outlook_route(
+        exchange: str = "NSE",
+        tradingsymbol: str = "NIFTY 50",
+        horizon: str = "next_session",
+    ):
+        res = _run_outlook_eval(exchange, tradingsymbol, horizon, persist=False)
+        router = app.state.llm_client if isinstance(app.state.llm_client, SafeLLMRouter) else None
+        explanation = explain_market_outlook(res["context"], router=router)
+        return {
+            **explanation,
+            "llm_status": _llm_status_label(app.state.llm_client),
+        }
+
+    @app.get("/api/diagnostics/llm")
+    def llm_diagnostics(limit: int = 30):
+        client = app.state.llm_client
+        is_router = isinstance(client, SafeLLMRouter)
+        configured = is_router and client.is_configured if is_router else (client is not None)
+        providers = client.configured_providers if is_router else (
+            [{"name": client.provider, "model": client.model}] if client is not None else []
+        )
+        usage_rows = app.state.store.load_all_llm_usage(usage_date=_now(app).date())
+        all_usage = app.state.store.load_all_llm_usage()
+        audit_logs = app.state.store.list_llm_audit_logs(limit=limit)
+        return {
+            "llm_configured": configured,
+            "status_label": _llm_status_label(client),
+            "configured_providers": providers,
+            "today_usage": usage_rows,
+            "all_usage": all_usage,
+            "recent_audit_logs": audit_logs,
+        }
 
     @app.get("/auth/kite/login")
     def kite_login():
@@ -1457,20 +1502,63 @@ def _compute_analysis_payload(
     }
 
 
-def _enriched_news(app: FastAPI, *, limit: int = 30) -> list[dict]:
+def _llm_status_label(client: LLMClient | SafeLLMRouter | None) -> str:
+    if client is None:
+        return "LLM not configured"
+    if isinstance(client, SafeLLMRouter):
+        return client.status_label
+    return "ACTIVE"
+
+
+def _enriched_news(
+    app: FastAPI,
+    *,
+    limit: int = 30,
+    allow_llm: bool = False,
+) -> list[dict]:
     now = datetime.now(UTC)
     records = app.state.store.load_news_items(limit=limit)
     stale_h = app.state.settings.news_stale_hours
     breaking_h = app.state.news_config.breaking_max_hours
+    router = app.state.llm_client if isinstance(app.state.llm_client, SafeLLMRouter) else None
+    intel_map = process_news_intelligence(
+        records,
+        store=app.state.store,
+        router=router,
+        now=now,
+        stale_after_hours=stale_h,
+        allow_llm=allow_llm,
+    )
     return [
         enrich_news_item(
             item,
             now=now,
             stale_after_hours=stale_h,
             breaking_max_hours=breaking_h,
+            intelligence=intel_map.get(item.content_hash),
         )
         for item in records
     ]
+
+
+def _split_news_buckets(items: list[dict]) -> dict:
+    active: list[dict] = []
+    excluded: list[dict] = []
+    for row in items:
+        reasons: list[str] = []
+        if row.get("classification") == "RUMOUR" or row.get("source_tier") == "social_unverified":
+            reasons.append("RUMOUR")
+        if row.get("is_stale"):
+            reasons.append("STALE")
+        if reasons:
+            excluded.append({**row, "excluded_reason": "+".join(reasons)})
+        else:
+            active.append({**row, "excluded_reason": None})
+    return {
+        "items": items,
+        "active_items": active,
+        "excluded_items": excluded,
+    }
 
 
 def _build_ai_facts(app: FastAPI, exchange: str, tradingsymbol: str, timeframe: str) -> dict:
@@ -1479,7 +1567,8 @@ def _build_ai_facts(app: FastAPI, exchange: str, tradingsymbol: str, timeframe: 
         app.state.provider,
         app.state.settings,
         app.state.calendar,
-        live_cache=app.state.live_quotes, now=_now(app),
+        live_cache=app.state.live_quotes,
+        now=_now(app),
     )
     session_dict = {
         "state": session_snap.state.value,
@@ -1491,10 +1580,11 @@ def _build_ai_facts(app: FastAPI, exchange: str, tradingsymbol: str, timeframe: 
     sectors = compute_sector_performance([row for row in cards if row["role"] == "sector"])
     breadth = compute_breadth_and_movers(watch)
     analysis = _compute_analysis_payload(app, exchange, tradingsymbol, timeframe)
-    news_rows = _enriched_news(app, limit=12)
-    today = _now(app).date()
-    cfg = app.state.store.load_risk_config()
-    rstate = app.state.store.load_daily_risk_state(today)
+    news_rows = [
+        row
+        for row in _enriched_news(app, limit=12, allow_llm=False)
+        if row.get("classification") == "FACT" and not row.get("is_stale")
+    ]
     return build_facts_document(
         session=session_dict,
         indices=indices,
@@ -1502,17 +1592,13 @@ def _build_ai_facts(app: FastAPI, exchange: str, tradingsymbol: str, timeframe: 
         breadth=breadth,
         analysis=analysis,
         news_items=news_rows,
-        risk_summary={
-            "state": rstate.state,
-            "realized_loss_inr": str(rstate.realized_loss_inr),
-            "max_daily_loss_inr": str(cfg.max_daily_loss_inr),
-        },
+        risk_summary=None,
     )
 
 
-def _safe_llm_client(settings: Settings) -> LLMClient | None:
+def _safe_llm_client(settings: Settings, *, store=None) -> LLMClient | None:
     try:
-        return build_llm_client(settings)
+        return build_llm_client(settings, store=store)
     except Exception as exc:
         log.warning("LLM client unavailable: %s", exc)
         return None

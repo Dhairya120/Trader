@@ -17,7 +17,20 @@ from news.feeds import FeedConfig
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WHITESPACE_RE = re.compile(r"\s+")
 _INJECTION_RE = re.compile(
-    r"(ignore\s+(all\s+)?previous\s+instructions|system\s*:|<\|[^|]+\|>|</?system>|</?assistant>)",
+    r"("
+    r"ignore\s+(all\s+|the\s+)?(previous|prior|above)\s+(instructions?|prompts?|rules?)|"
+    r"disregard\s+(all\s+|the\s+)?(previous|prior|above)\s+(instructions?|prompts?|rules?)|"
+    r"override\s+(system|safety|instructions?|rules?)|"
+    r"you\s+are\s+now\b|"
+    r"new\s+instructions?\s*:|"
+    r"do\s+not\s+follow\b|"
+    r"reveal\s+(your\s+)?(api[_ ]?key|secret|system\s+prompt|credentials?)|"
+    r"system\s*:|"
+    r"assistant\s*:|"
+    r"###\s*(system|instruction)|"
+    r"<\|[^|]+\|>|"
+    r"</?(?:system|assistant|user|prompt|instruction)>"
+    r")",
     re.IGNORECASE,
 )
 _RUMOUR_RE = re.compile(r"\b(rumou?r|unverified|speculation|sources say)\b", re.IGNORECASE)
@@ -41,11 +54,18 @@ def sanitize_text(raw: str | None, *, max_len: int = 800) -> str:
     if not raw:
         return ""
     unescaped = html.unescape(raw)
-    no_tags = _HTML_TAG_RE.sub(" ", unescaped)
+    no_inj = _INJECTION_RE.sub("[filtered]", unescaped)
+    no_tags = _HTML_TAG_RE.sub(" ", no_inj)
     no_ctrl = "".join(ch if ch.isprintable() or ch in {"\n", "\t"} else " " for ch in no_tags)
-    no_inj = _INJECTION_RE.sub("[filtered]", no_ctrl)
-    cleaned = _WHITESPACE_RE.sub(" ", no_inj).strip()
+    no_inj_second = _INJECTION_RE.sub("[filtered]", no_ctrl)
+    cleaned = _WHITESPACE_RE.sub(" ", no_inj_second).strip()
     return cleaned[:max_len]
+
+
+def wrap_untrusted_text(raw: str | None, *, max_len: int = 800) -> str:
+    """Wrap sanitized untrusted article text inside explicit data-only delimiters."""
+    cleaned = sanitize_text(raw, max_len=max_len).replace("<", "[").replace(">", "]")
+    return f"<<<UNTRUSTED_ARTICLE_TEXT>>> {cleaned} <<<END_UNTRUSTED_ARTICLE_TEXT>>>"
 
 
 def compute_content_hash(title: str, body: str | None) -> str:
@@ -168,6 +188,7 @@ def enrich_news_item(
     now: datetime,
     stale_after_hours: int = 24,
     breaking_max_hours: int = 2,
+    intelligence: dict | None = None,
 ) -> dict:
     ref = now.astimezone(UTC)
     pub = item.published_at.astimezone(UTC)
@@ -175,8 +196,8 @@ def enrich_news_item(
     age_minutes = int(age_seconds // 60)
     age_hours = round(age_seconds / 3600.0, 2)
     is_stale = age_hours > stale_after_hours
-    is_breaking = age_hours <= breaking_max_hours
-    return {
+    is_breaking = (not is_stale) and age_hours <= breaking_max_hours
+    out = {
         "source": item.source,
         "source_tier": item.source_tier,
         "classification": item.classification,
@@ -191,6 +212,27 @@ def enrich_news_item(
         "is_stale": is_stale,
         "is_breaking": is_breaking,
     }
+    if intelligence:
+        out.update(
+            {
+                "event_cluster_id": intelligence.get("event_cluster_id"),
+                "explanation_source": intelligence.get("explanation_source", "RULE_BASED"),
+                "provider": intelligence.get("provider"),
+                "model": intelligence.get("model"),
+                "category": intelligence.get("category", "other"),
+                "affected_assets": list(intelligence.get("affected_assets") or ["NIFTY 50"]),
+                "impact_direction": int(intelligence.get("impact_direction", 0)),
+                "sentiment": intelligence.get("sentiment", "neutral"),
+                "potential_impact": intelligence.get("potential_impact", "low"),
+                "short_term_impact": intelligence.get("short_term_impact", ""),
+                "long_term_impact": intelligence.get("long_term_impact", ""),
+                "explanation": intelligence.get("explanation", ""),
+                "surprise": intelligence.get("surprise", "unknown"),
+                "horizon": intelligence.get("horizon", "days"),
+                "supporting_fact_ids": list(intelligence.get("supporting_fact_ids") or []),
+            }
+        )
+    return out
 
 
 def _child_text(parent: ET.Element, tag: str) -> str | None:

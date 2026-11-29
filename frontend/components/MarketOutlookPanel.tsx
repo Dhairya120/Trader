@@ -4,8 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import {
   API_URL,
   fetchJson,
+  type LlmDiagnosticsResponse,
   type OutlookContextResponse,
   type OutlookDiagnosticsResponse,
+  type OutlookExplainResponse,
 } from "../lib/types";
 
 const INSTRUMENTS: { exchange: string; symbol: string; label: string }[] = [
@@ -25,6 +27,9 @@ export default function MarketOutlookPanel() {
   const [horizon, setHorizon] = useState<"pre_market" | "intraday" | "next_session">("next_session");
   const [data, setData] = useState<OutlookContextResponse | null>(null);
   const [diag, setDiag] = useState<OutlookDiagnosticsResponse | null>(null);
+  const [llmDiag, setLlmDiag] = useState<LlmDiagnosticsResponse | null>(null);
+  const [explainRes, setExplainRes] = useState<OutlookExplainResponse | null>(null);
+  const [explainLoading, setExplainLoading] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [resolveNote, setResolveNote] = useState("");
   const [loading, setLoading] = useState(false);
@@ -59,10 +64,14 @@ export default function MarketOutlookPanel() {
         tradingsymbol: activeInst.symbol,
         horizon,
       });
-      const res = await fetchJson<OutlookDiagnosticsResponse>(
-        `${API_URL}/api/outlook/diagnostics?${qs.toString()}`,
-      );
+      const [res, llmRes] = await Promise.all([
+        fetchJson<OutlookDiagnosticsResponse>(
+          `${API_URL}/api/outlook/diagnostics?${qs.toString()}`,
+        ),
+        fetchJson<LlmDiagnosticsResponse>(`${API_URL}/api/diagnostics/llm`).catch(() => null),
+      ]);
       setDiag(res);
+      setLlmDiag(llmRes);
     } catch {
       setDiag(null);
     }
@@ -116,6 +125,29 @@ export default function MarketOutlookPanel() {
       }
     } catch (err) {
       setResolveNote(err instanceof Error ? err.message : "Resolve failed");
+    }
+  };
+
+  const handleExplainOutlook = async () => {
+    setExplainLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        exchange: activeInst.exchange,
+        tradingsymbol: activeInst.symbol,
+        horizon,
+      });
+      const res = await fetchJson<OutlookExplainResponse>(
+        `${API_URL}/api/outlook/explain?${qs.toString()}`,
+        { method: "POST" },
+      );
+      setExplainRes(res);
+      if (showDiagnostics) {
+        await loadDiagnostics();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Explain failed");
+    } finally {
+      setExplainLoading(false);
     }
   };
 
@@ -174,6 +206,14 @@ export default function MarketOutlookPanel() {
             className="border border-line px-2 py-0.5 text-muted hover:border-white"
           >
             {loading ? "Running..." : "Log Snapshot"}
+          </button>
+          <button
+            type="button"
+            disabled={explainLoading}
+            onClick={() => void handleExplainOutlook()}
+            className="border border-line px-2 py-0.5 text-muted hover:border-white"
+          >
+            {explainLoading ? "Explaining..." : "Explain Outlook"}
           </button>
           <button
             type="button"
@@ -250,7 +290,24 @@ export default function MarketOutlookPanel() {
                     ? data.news_tilt.tilt.toFixed(2)
                     : data.news_tilt.status}
                 </strong>
+                {typeof data.news_tilt.cluster_count === "number" ? (
+                  <span className="ml-1 text-[10px] text-muted">
+                    ({data.news_tilt.cluster_count} clusters · excl {data.news_tilt.rumour_excluded_count ?? 0}R / {data.news_tilt.stale_excluded_count ?? 0}S)
+                  </span>
+                ) : null}
               </div>
+              {data.news_tilt.top_3_items?.length ? (
+                <ul className="mt-1 space-y-0.5 text-[10px] text-muted">
+                  {data.news_tilt.top_3_items.map((n) => (
+                    <li key={n.url} className="truncate">
+                      [{n.explanation_source ?? "RULE_BASED"}] {n.source} ({n.age_hours}h):{" "}
+                      <a href={n.url} target="_blank" rel="noreferrer" className="underline">
+                        {n.title}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               <div className="mt-1 text-muted">
                 Expected range ({data.volatility_context.expected_range_source}):{" "}
                 {data.volatility_context.status === "OK"
@@ -278,6 +335,50 @@ export default function MarketOutlookPanel() {
               </div>
             </div>
           </div>
+
+          {explainRes ? (
+            <div className="space-y-1.5 border border-line bg-ink p-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <strong className="text-[11px] uppercase text-muted">
+                    Grounded Outlook Explanation
+                  </strong>
+                  <span className="border border-line px-1 py-0.5 text-[10px]">
+                    {explainRes.explanation_source}
+                  </span>
+                  <span className="border border-amber-300 px-1 py-0.5 text-[10px] text-amber-300">
+                    {explainRes.edge_status} · {explainRes.direction_mode}
+                  </span>
+                </div>
+                <span className="text-[10px] text-muted">
+                  {explainRes.provider
+                    ? `${explainRes.provider}:${explainRes.model}`
+                    : explainRes.llm_status ?? "LLM not configured"}
+                </span>
+              </div>
+              {explainRes.reason ? (
+                <p className="text-[11px] text-amber-300">{explainRes.reason}</p>
+              ) : null}
+              {explainRes.output ? (
+                <div className="space-y-1 text-xs">
+                  <p>{explainRes.output.summary}</p>
+                  <ul className="space-y-0.5 text-[11px] text-muted">
+                    {explainRes.output.drivers.map((d, idx) => (
+                      <li key={`${d.fact_id}-${idx}`}>
+                        <span className="border border-line px-1 text-[10px]">{d.fact_id}</span>{" "}
+                        {d.text}
+                      </li>
+                    ))}
+                  </ul>
+                  {explainRes.output.what_would_change_the_view.length > 0 ? (
+                    <div className="text-[11px] text-muted">
+                      Would change view: {explainRes.output.what_would_change_the_view.join(" · ")}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           <p className="text-[11px] text-muted">{data.disclaimer}</p>
 
@@ -371,6 +472,47 @@ export default function MarketOutlookPanel() {
               {diag.recent_ledger_rows.length > 0 ? (
                 <div className="text-[11px] text-muted">
                   Recent ledger rows: {diag.recent_ledger_rows.length} (including sibling baselines)
+                </div>
+              ) : null}
+              {llmDiag ? (
+                <div className="border border-line p-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-muted">LLM Free-Tier Budget & Usage Diagnostics</span>
+                    <span
+                      className={
+                        llmDiag.llm_configured ? "text-up" : "text-amber-300"
+                      }
+                    >
+                      {llmDiag.status_label}
+                    </span>
+                  </div>
+                  {llmDiag.configured_providers.length > 0 ? (
+                    <div className="mt-1 text-[10px] text-muted">
+                      Providers:{" "}
+                      {llmDiag.configured_providers
+                        .map(
+                          (p) =>
+                            `${p.name}(${p.model}, cap=${p.safety_rpm ?? "-"} RPM / ${p.safety_daily_budget ?? "-"} RPD)`,
+                        )
+                        .join(" -> ")}
+                    </div>
+                  ) : null}
+                  {llmDiag.today_usage.length > 0 ? (
+                    <div className="num mt-1 space-y-0.5 text-[11px]">
+                      {llmDiag.today_usage.map((u) => (
+                        <div key={`${u.provider}-${u.usage_date}`}>
+                          {u.provider}: req {u.requests_count} · tokens {u.total_tokens} (in{" "}
+                          {u.prompt_tokens} / out {u.completion_tokens}) · err {u.errors_count} ·
+                          fallback {u.fallbacks_count} · cache {u.cache_hits_count}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-[10px] text-muted">No LLM usage recorded today.</div>
+                  )}
+                  <div className="mt-1 text-[10px] text-muted">
+                    Audit entries logged: {llmDiag.recent_audit_logs.length}
+                  </div>
                 </div>
               ) : null}
             </div>

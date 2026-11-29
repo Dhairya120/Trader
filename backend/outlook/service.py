@@ -170,9 +170,12 @@ def evaluate_and_log_instrument(
     india_vix_freshness: str = "UNAVAILABLE",
     india_vix_by_date: Mapping[date, float] | None = None,
     news_tilt: float | None = None,
+    stale_after_hours: int = 24,
     persist: bool = True,
 ) -> dict[str, Any]:
     """Build snapshot, run shadow model + baselines + gating, and log to Postgres."""
+    from outlook.news_layer import compute_news_tilt_snapshot
+
     h_cfg = outlook_config.horizons[horizon]
     m_cfg = outlook_config.model
     inst_row = store.get(exchange.upper(), tradingsymbol.upper()) if store else None
@@ -273,6 +276,52 @@ def evaluate_and_log_instrument(
     edge_status = scorecard.edge_status if scorecard is not None else "NO_PROVEN_EDGE"
     cal_ece = scorecard.calibration_ece if scorecard is not None else None
 
+    if news_tilt is not None:
+        effective_news_tilt: float | None = news_tilt
+        news_snapshot: dict[str, Any] = {
+            "status": "CONTEXT_ONLY",
+            "tilt": news_tilt,
+            "in_probability": False,
+            "item_count": 0,
+            "cluster_count": 0,
+            "stale_excluded_count": 0,
+            "rumour_excluded_count": 0,
+            "top_3_items": [],
+            "excluded_rumour": [],
+            "excluded_stale": [],
+        }
+    elif store is not None and hasattr(store, "load_news_items"):
+        news_rows = store.load_news_items(limit=60)
+        intel_map = (
+            store.load_news_intelligence([n.content_hash for n in news_rows])
+            if hasattr(store, "load_news_intelligence")
+            else {}
+        )
+        news_snapshot = compute_news_tilt_snapshot(
+            news_records=news_rows,
+            intelligence_by_hash=intel_map,
+            news_config=outlook_config.news,
+            horizon=horizon,
+            target_symbol=tradingsymbol,
+            now=decision_time,
+            stale_after_hours=stale_after_hours,
+        )
+        effective_news_tilt = news_snapshot.get("tilt")
+    else:
+        effective_news_tilt = None
+        news_snapshot = {
+            "status": "NO_ELIGIBLE_NEWS",
+            "tilt": None,
+            "in_probability": False,
+            "item_count": 0,
+            "cluster_count": 0,
+            "stale_excluded_count": 0,
+            "rumour_excluded_count": 0,
+            "top_3_items": [],
+            "excluded_rumour": [],
+            "excluded_stale": [],
+        }
+
     gate: GateEvaluation = evaluate_outlook_gates(
         horizon=horizon,
         snapshot=snapshot,
@@ -283,14 +332,8 @@ def evaluate_and_log_instrument(
         train_bar_count=len(resolved_train),
         horizon_disabled_reason=horizon_disabled_reason,
         calibration_ece=cal_ece,
-        news_tilt=news_tilt,
+        news_tilt=effective_news_tilt,
     )
-
-    news_snapshot = {
-        "status": "STAGE_4_PENDING" if news_tilt is None else "CONTEXT_ONLY",
-        "tilt": news_tilt,
-        "in_probability": False,
-    }
     availability_dict = {
         "available": list(snapshot.available_features),
         "unavailable": list(snapshot.unavailable_features),

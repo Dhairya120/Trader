@@ -359,6 +359,75 @@ TABLES: tuple[str, ...] = (
       is_simulated boolean NOT NULL DEFAULT false
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS news_intelligence (
+      content_hash text PRIMARY KEY,
+      event_cluster_id text NOT NULL,
+      explanation_source text NOT NULL CHECK (explanation_source IN ('AI', 'RULE_BASED')),
+      provider text,
+      model text,
+      category text NOT NULL,
+      affected_assets jsonb NOT NULL DEFAULT '[]'::jsonb,
+      impact_direction smallint NOT NULL CHECK (impact_direction IN (-1, 0, 1)),
+      sentiment text NOT NULL CHECK (sentiment IN ('positive', 'negative', 'neutral')),
+      potential_impact text NOT NULL CHECK (potential_impact IN ('high', 'medium', 'low')),
+      short_term_impact text NOT NULL,
+      long_term_impact text NOT NULL,
+      explanation text NOT NULL,
+      surprise text NOT NULL CHECK (surprise IN ('expected', 'unexpected', 'unknown')),
+      horizon text NOT NULL CHECK (horizon IN ('intraday', 'days', 'weeks')),
+      supporting_fact_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+      raw_output text,
+      labeled_at timestamptz NOT NULL DEFAULT now()
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS llm_response_cache (
+      cache_key text PRIMARY KEY,
+      task_type text NOT NULL,
+      content_hash text NOT NULL,
+      provider text NOT NULL,
+      model text NOT NULL,
+      response_json jsonb NOT NULL,
+      raw_output text NOT NULL,
+      input_fact_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS llm_budget_usage (
+      provider text NOT NULL,
+      usage_date date NOT NULL,
+      requests_count integer NOT NULL DEFAULT 0,
+      prompt_tokens bigint NOT NULL DEFAULT 0,
+      completion_tokens bigint NOT NULL DEFAULT 0,
+      total_tokens bigint NOT NULL DEFAULT 0,
+      errors_count integer NOT NULL DEFAULT 0,
+      fallbacks_count integer NOT NULL DEFAULT 0,
+      cache_hits_count integer NOT NULL DEFAULT 0,
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (provider, usage_date)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS llm_audit_logs (
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      task_type text NOT NULL,
+      content_hash text NOT NULL,
+      provider text NOT NULL,
+      model text NOT NULL,
+      fallback_from text,
+      status text NOT NULL,
+      input_fact_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+      raw_output text NOT NULL,
+      error_message text,
+      prompt_tokens integer,
+      completion_tokens integer,
+      total_tokens integer,
+      latency_ms double precision
+    )
+    """,
 )
 
 OUTLOOK_APPEND_ONLY_SQL: tuple[str, ...] = (

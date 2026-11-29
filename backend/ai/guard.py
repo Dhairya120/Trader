@@ -1,16 +1,30 @@
-"""Numeric guard: reject any number in LLM output that is absent from input facts."""
+"""Numeric and banned-phrase guards for LLM outputs."""
 
 from __future__ import annotations
 
 import re
 from decimal import Decimal, InvalidOperation
 
-from ai.schema import MarketSummaryOut
+from pydantic import BaseModel
 
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _FACT_ID_RE = re.compile(r"\bf_[a-z0-9_]+\b", re.IGNORECASE)
 _NUMBER_RE = re.compile(
     r"(?<![A-Za-z0-9_.])[-+]?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?(?![A-Za-z0-9_])"
+)
+_BANNED_PHRASES_RE = re.compile(
+    r"\b("
+    r"will\s+go\s+up|"
+    r"will\s+go\s+down|"
+    r"will\s+rise|"
+    r"will\s+fall|"
+    r"guaranteed\s+(?:profit|return|move|upside|downside)?|"
+    r"sure\s+shot|"
+    r"cannot\s+fail|"
+    r"definitely\s+(?:up|down|going\s+up|going\s+down)|"
+    r"100%\s+certain"
+    r")\b",
+    re.IGNORECASE,
 )
 
 
@@ -21,6 +35,16 @@ class NumericGuardError(ValueError):
         self.offending_numbers = offending_numbers
         super().__init__(
             f"Numeric guard rejected ungrounded numbers: {', '.join(offending_numbers)}"
+        )
+
+
+class BannedPhraseError(ValueError):
+    """Raised when LLM prose makes directional promises or banned claims."""
+
+    def __init__(self, matched: list[str]) -> None:
+        self.matched = matched
+        super().__init__(
+            f"Rejected prohibited directional/guarantee phrases: {', '.join(matched)}"
         )
 
 
@@ -39,36 +63,74 @@ def extract_numbers(text: str) -> list[Decimal]:
 
 
 def collect_allowed_numbers(facts_doc: dict) -> set[Decimal]:
-    """Collect all grounded numbers from input facts, news titles/ages, and year."""
+    """Collect all grounded numbers from input facts, news titles/bodies/ages, outlook, and year."""
     allowed: set[Decimal] = set()
     as_of = str(facts_doc.get("as_of") or "")
     if len(as_of) >= 4 and as_of[:4].isdigit():
         allowed.add(Decimal(as_of[:4]))
 
     for fact in facts_doc.get("facts") or []:
+        if not isinstance(fact, dict):
+            continue
         for key, val in fact.items():
-            if key in {"id", "timestamp", "url"} or val is None:
+            if key in {"id", "timestamp", "url", "content_hash"} or val is None:
                 continue
             _add_values(allowed, val)
 
     for item in facts_doc.get("news") or []:
-        for key in ("title", "age_hours"):
+        if not isinstance(item, dict):
+            continue
+        for key in ("title", "body", "age_hours", "source"):
             if item.get(key) is not None:
                 _add_values(allowed, item[key])
+
+    if isinstance(facts_doc.get("outlook"), dict):
+        _add_values(allowed, facts_doc["outlook"])
 
     return allowed
 
 
-def verify_numeric_guard(summary: MarketSummaryOut, facts_doc: dict) -> None:
+def _collect_output_texts(output_obj: BaseModel | dict) -> list[str]:
+    data = output_obj.model_dump() if isinstance(output_obj, BaseModel) else output_obj
+    texts: list[str] = []
+
+    def _walk(node: object) -> None:
+        if isinstance(node, str):
+            texts.append(node)
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                if k in {
+                    "fact_id",
+                    "supporting_fact_ids",
+                    "edge_status",
+                    "direction_mode",
+                    "affected_assets",
+                }:
+                    continue
+                if k == "impact_direction":
+                    continue
+                _walk(v)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                _walk(item)
+
+    _walk(data)
+    return texts
+
+
+def verify_no_banned_phrases(output_obj: BaseModel | dict) -> None:
+    """Reject outputs predicting guaranteed future direction ('will go up', etc.)."""
+    hits: list[str] = []
+    for text in _collect_output_texts(output_obj):
+        for match in _BANNED_PHRASES_RE.finditer(text):
+            hits.append(match.group(0).strip())
+    if hits:
+        raise BannedPhraseError(sorted(set(hits)))
+
+
+def verify_numeric_guard(summary: BaseModel | dict, facts_doc: dict) -> None:
     allowed = collect_allowed_numbers(facts_doc)
-    texts = [
-        summary.summary,
-        *(r.text for r in summary.reasons),
-        *summary.risks,
-        *summary.what_would_change_the_view,
-    ]
-    if summary.missing_or_stale_notice:
-        texts.append(summary.missing_or_stale_notice)
+    texts = _collect_output_texts(summary)
 
     offending: list[str] = []
     for text in texts:
