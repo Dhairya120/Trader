@@ -190,6 +190,24 @@ class CorpActionIn(BaseModel):
     source: str = "manual"
 
 
+class ChartDrawingIn(BaseModel):
+    id: str
+    exchange: str
+    tradingsymbol: str
+    timeframe: str
+    kind: str  # trendline | horizontal | fibonacci | rectangle
+    points: list[dict]
+    label: str = ""
+    color: str = "#60a5fa"
+
+
+class PriceAlertRuleIn(BaseModel):
+    exchange: str
+    tradingsymbol: str
+    condition: str  # above | below
+    target_price: str
+
+
 class Hub:
     def __init__(self) -> None:
         self.clients: set[asyncio.Queue] = set()
@@ -818,6 +836,31 @@ def create_app(
             backtest_sample_size=sample_size,
         )
         sid = app.state.store.save_trade_setup(ev, row.id)
+        if ev.status == "actionable":
+            app.state.store.create_in_app_alert(
+                category="setup_triggered",
+                severity="info",
+                exchange=ex_clean,
+                tradingsymbol=sym_clean,
+                title=f"Setup triggered: {sym_clean} {ev.setup_type}",
+                message=(
+                    f"{(ev.direction or '').upper()} Entry {ev.entry_low}–{ev.entry_high}, "
+                    f"Stop {ev.stop_loss}, T1 {ev.target_1}"
+                ),
+                dedupe_key=f"setup:{sid}",
+                now=now,
+            )
+        elif ev.status == "locked_daily_loss":
+            app.state.store.create_in_app_alert(
+                category="risk_lockout",
+                severity="critical",
+                exchange=ex_clean,
+                tradingsymbol=sym_clean,
+                title="Daily risk lockout active",
+                message=ev.no_trade_reason or "Risk lockout triggered",
+                dedupe_key=f"lockout:{now.date().isoformat()}:LOCKED_DAILY_LOSS",
+                now=now,
+            )
         return app.state.store.list_trade_setups(1)[0] | {"id": sid}
 
     @app.get("/api/paper/trades")
@@ -1427,6 +1470,74 @@ def create_app(
             "history": app.state.store.list_market_reports(limit=limit),
         }
 
+    @app.get("/api/chart/drawings")
+    def get_chart_drawings(
+        exchange: str = "NSE",
+        tradingsymbol: str = "NIFTY 50",
+        timeframe: str = "5m",
+    ):
+        tf = timeframe if timeframe in VALID_TIMEFRAMES else "5m"
+        rows = app.state.store.list_chart_drawings(
+            exchange=exchange.strip().upper(),
+            tradingsymbol=tradingsymbol.strip().upper(),
+            timeframe=tf,
+        )
+        return {"drawings": rows}
+
+    @app.post("/api/chart/drawings")
+    def save_chart_drawing_route(body: ChartDrawingIn):
+        if body.kind not in {"trendline", "horizontal", "fibonacci", "rectangle"}:
+            raise HTTPException(status_code=400, detail="Unsupported drawing kind")
+        saved = app.state.store.save_chart_drawing(body.model_dump())
+        return {"drawing": saved}
+
+    @app.delete("/api/chart/drawings/{drawing_id}")
+    def delete_chart_drawing_route(drawing_id: str):
+        deleted = app.state.store.delete_chart_drawing(drawing_id)
+        return {"deleted": deleted, "id": drawing_id}
+
+    @app.get("/api/alerts")
+    def list_alerts_route(unread_only: bool = False, limit: int = 50):
+        _sync_system_alerts(app)
+        alerts = app.state.store.list_in_app_alerts(unread_only=unread_only, limit=limit)
+        rules = app.state.store.list_price_alert_rules()
+        unread_count = len(app.state.store.list_in_app_alerts(unread_only=True, limit=200))
+        return {
+            "channel": "IN_APP_ONLY",
+            "alerts": alerts,
+            "rules": rules,
+            "unread_count": unread_count,
+        }
+
+    @app.post("/api/alerts/rules")
+    def create_alert_rule_route(body: PriceAlertRuleIn):
+        cond = body.condition.strip().lower()
+        if cond not in {"above", "below"}:
+            raise HTTPException(status_code=400, detail="condition must be above or below")
+        target = Decimal(body.target_price)
+        if target <= 0:
+            raise HTTPException(status_code=400, detail="target_price must be positive")
+        rule = app.state.store.create_price_alert_rule(
+            exchange=body.exchange.strip().upper(),
+            tradingsymbol=body.tradingsymbol.strip().upper(),
+            condition=cond,
+            target_price=target,
+            now=_now(app),
+        )
+        return {"rule": rule}
+
+    @app.delete("/api/alerts/rules/{rule_id}")
+    def delete_alert_rule_route(rule_id: int):
+        deleted = app.state.store.delete_price_alert_rule(rule_id)
+        return {"deleted": deleted, "id": rule_id}
+
+    @app.post("/api/alerts/{alert_id}/ack")
+    def ack_alert_route(alert_id: int):
+        ok = app.state.store.acknowledge_in_app_alert(alert_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        return {"ok": True, "id": alert_id}
+
     @app.get("/auth/kite/login")
     def kite_login():
         current = app.state.provider
@@ -1603,7 +1714,7 @@ def _enriched_news(
     limit: int = 30,
     allow_llm: bool = False,
 ) -> list[dict]:
-    now = datetime.now(UTC)
+    now = _now(app).astimezone(UTC)
     records = app.state.store.load_news_items(limit=limit)
     stale_h = app.state.settings.news_stale_hours
     breaking_h = app.state.news_config.breaking_max_hours
@@ -1689,6 +1800,72 @@ def _safe_llm_client(settings: Settings, *, store=None) -> LLMClient | None:
     except Exception as exc:
         log.warning("LLM client unavailable: %s", exc)
         return None
+
+
+def _sync_system_alerts(app: FastAPI) -> None:
+    now = _now(app)
+    quotes_map = app.state.store.load_quotes()
+    quotes_map.update(app.state.live_quotes)
+
+    for rule in app.state.store.list_price_alert_rules():
+        if not rule.get("active"):
+            continue
+        key = (rule["exchange"], rule["tradingsymbol"])
+        q = quotes_map.get(key)
+        if q is None or q.last_price is None:
+            continue
+        target = Decimal(str(rule["target_price"]))
+        cond = rule["condition"]
+        hit = (cond == "above" and q.last_price >= target) or (
+            cond == "below" and q.last_price <= target
+        )
+        if hit:
+            app.state.store.mark_price_alert_triggered(int(rule["id"]), now)
+            app.state.store.create_in_app_alert(
+                category="price_level",
+                severity="warning",
+                exchange=rule["exchange"],
+                tradingsymbol=rule["tradingsymbol"],
+                title=f"Price alert {rule['tradingsymbol']} {cond} {target}",
+                message=f"Latest price {q.last_price} crossed target {target} (src={q.source})",
+                dedupe_key=f"price_rule:{rule['id']}",
+                now=now,
+            )
+
+    today = now.date()
+    cfg = app.state.store.load_risk_config()
+    rstate = app.state.store.load_daily_risk_state(today)
+    lock = evaluate_lockout(
+        rstate,
+        today=today,
+        max_daily_loss_inr=cfg.max_daily_loss_inr,
+        max_trades_per_day=cfg.max_trades_per_day,
+    )
+    if not lock.can_trade:
+        app.state.store.create_in_app_alert(
+            category="risk_lockout",
+            severity="critical",
+            title=f"Risk Lockout: {lock.state}",
+            message=lock.reason or "Daily trading lockout active",
+            dedupe_key=f"lockout:{today.isoformat()}:{lock.state}",
+            now=now,
+        )
+
+    for item in _enriched_news(app, limit=10, allow_llm=False):
+        if (
+            item.get("classification") == "FACT"
+            and item.get("source_tier") == "official"
+            and item.get("is_breaking")
+            and not item.get("is_stale")
+        ):
+            app.state.store.create_in_app_alert(
+                category="news",
+                severity="info",
+                title=f"Breaking {item['source']}",
+                message=item["title"],
+                dedupe_key=f"news:{item.get('content_hash')}",
+                now=now,
+            )
 
 
 def _load_or_build_candles(

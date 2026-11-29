@@ -460,6 +460,58 @@ export type JournalAnalytics = {
   poor_rr_trades: number;
   stop_violations: number;
   best_strategies: { strategy: string; trades: number; win_rate: string; net_pnl_inr: string }[];
+  discipline_score_pct?: string | null;
+  emotion_breakdown?: { emotion: string; entries: number }[];
+  daily_pnl?: { day: string; trades: number; wins: number; net_pnl_inr: string }[];
+  weekly_pnl?: { week: string; trades: number; wins: number; net_pnl_inr: string }[];
+  monthly_pnl?: { month: string; trades?: number; wins?: number; net_pnl_inr: string }[];
+};
+
+export type ChartDrawingPoint = {
+  time: number;
+  price: number;
+};
+
+export type ChartDrawing = {
+  id: string;
+  exchange: string;
+  tradingsymbol: string;
+  timeframe: string;
+  kind: "trendline" | "horizontal" | "fibonacci" | "rectangle";
+  points: ChartDrawingPoint[];
+  label: string;
+  color: string;
+  created_at?: string;
+};
+
+export type PriceAlertRule = {
+  id: number;
+  exchange: string;
+  tradingsymbol: string;
+  condition: "above" | "below";
+  target_price: string;
+  active: boolean;
+  triggered_at: string | null;
+  created_at: string;
+};
+
+export type InAppAlert = {
+  id: number;
+  category: "price_level" | "setup_triggered" | "news" | "risk_lockout";
+  severity: "info" | "warning" | "critical";
+  exchange: string | null;
+  tradingsymbol: string | null;
+  title: string;
+  message: string;
+  acknowledged: boolean;
+  created_at: string;
+};
+
+export type AlertsPayload = {
+  channel: string;
+  alerts: InAppAlert[];
+  rules: PriceAlertRule[];
+  unread_count: number;
 };
 
 export type BacktestRun = {

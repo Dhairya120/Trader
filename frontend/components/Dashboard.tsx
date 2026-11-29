@@ -12,8 +12,10 @@ import {
 import PriceChart from "./PriceChart";
 import Phase45Panels from "./Phase45Panels";
 import MarketOutlookPanel from "./MarketOutlookPanel";
+import AlertsDrawer from "./AlertsDrawer";
 import {
   type AiSummaryResponse,
+  type AlertsPayload,
   type AnalysisPayload,
   API_URL,
   type Candle,
@@ -73,6 +75,8 @@ export default function Dashboard() {
   const [aiLoading, setAiLoading] = useState(false);
   const [showFacts, setShowFacts] = useState(false);
   const [activeSetup, setActiveSetup] = useState<TradeSetup | null>(null);
+  const [alerts, setAlerts] = useState<AlertsPayload | null>(null);
+  const [alertsOpen, setAlertsOpen] = useState(false);
   const [toggles, setToggles] = useState({
     ema20: true,
     ema50: false,
@@ -125,7 +129,7 @@ export default function Dashboard() {
   }, []);
 
   const refreshListsAndQuotes = useCallback(async () => {
-    const [quotesRes, providerRes, lifeRes, listsRes, overviewRes, newsRes] =
+    const [quotesRes, providerRes, lifeRes, listsRes, overviewRes, newsRes, alertsRes] =
       await Promise.allSettled([
         fetchJson<QuotePayload>(`${API_URL}/api/quotes`),
         fetchJson<ProviderStatus>(`${API_URL}/api/provider/status`),
@@ -133,9 +137,10 @@ export default function Dashboard() {
         fetchJson<WatchlistSummary[]>(`${API_URL}/api/watchlists`),
         fetchJson<MarketOverview>(`${API_URL}/api/market/overview`),
         fetchJson<NewsPayload>(`${API_URL}/api/news`),
+        fetchJson<AlertsPayload>(`${API_URL}/api/alerts`),
       ]);
 
-    const anyOk = [quotesRes, providerRes, lifeRes, listsRes, overviewRes, newsRes].some(
+    const anyOk = [quotesRes, providerRes, lifeRes, listsRes, overviewRes, newsRes, alertsRes].some(
       (r) => r.status === "fulfilled",
     );
     if (!anyOk) {
@@ -153,6 +158,7 @@ export default function Dashboard() {
     if (lifeRes.status === "fulfilled") setHealth(lifeRes.value);
     if (overviewRes.status === "fulfilled") setOverview(overviewRes.value);
     if (newsRes.status === "fulfilled") setNews(newsRes.value);
+    if (alertsRes.status === "fulfilled") setAlerts(alertsRes.value);
     if (listsRes.status === "fulfilled") {
       const parsedLists = listsRes.value;
       setWatchlists(parsedLists);
@@ -512,10 +518,28 @@ export default function Dashboard() {
         {health && health.database !== "up" ? (
           <span className="text-amber-300">database {health.database}</span>
         ) : null}
+        <button
+          type="button"
+          onClick={() => setAlertsOpen(true)}
+          className={`border px-2 py-0.5 text-xs ${
+            (alerts?.unread_count ?? 0) > 0
+              ? "border-amber-300 text-amber-300"
+              : "border-line text-muted hover:text-white"
+          }`}
+        >
+          Alerts ({alerts?.unread_count ?? 0})
+        </button>
         <span className="ml-auto text-muted">
           Analysis tool, not investment advice. No guarantee of profit.
         </span>
       </header>
+
+      {status?.provider === "simulated" || selectedEffective?.freshness === "SIMULATED" ? (
+        <div className="border-b border-amber-400 bg-amber-950/30 px-4 py-2 text-xs font-medium text-amber-300">
+          SIMULATED / FIXTURE DATA — NOT LIVE MARKET. Do not treat simulated prices or paper runs as
+          live execution.
+        </div>
+      ) : null}
 
       {status?.session_state === "NOT_CONFIGURED" ? (
         <div className="border-b border-amber-300 bg-panel px-4 py-2 text-xs text-amber-300">
@@ -727,6 +751,23 @@ export default function Dashboard() {
                 {key}
               </button>
             ))}
+            {activeSetup &&
+            selectedEffective &&
+            activeSetup.exchange === selectedEffective.exchange &&
+            activeSetup.tradingsymbol === selectedEffective.tradingsymbol ? (
+              <span className="ml-auto flex items-center gap-1.5 text-amber-300">
+                <span>
+                  Overlay: {activeSetup.setup_type} ({activeSetup.direction?.toUpperCase() ?? "—"})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveSetup(null)}
+                  className="border border-line px-1.5 py-0.5 text-muted hover:text-white"
+                >
+                  Clear
+                </button>
+              </span>
+            ) : null}
           </div>
           {chartError ? <p className="px-3 py-2 text-sm text-muted">{chartError}</p> : null}
           {candles.some((bar) => bar.has_gap) ? (
@@ -746,7 +787,20 @@ export default function Dashboard() {
               ...(analysis?.structure.resistance_zones ?? []),
             ]}
             toggles={toggles}
-            activeSetup={activeSetup}
+            activeSetup={
+              activeSetup &&
+              selectedEffective &&
+              activeSetup.exchange === selectedEffective.exchange &&
+              activeSetup.tradingsymbol === selectedEffective.tradingsymbol
+                ? activeSetup
+                : null
+            }
+            exchange={selectedEffective?.exchange}
+            tradingsymbol={selectedEffective?.tradingsymbol}
+            timeframe={timeframe}
+            isSimulated={
+              status?.provider === "simulated" || selectedEffective?.freshness === "SIMULATED"
+            }
           />
         </div>
       </section>
@@ -863,7 +917,7 @@ export default function Dashboard() {
           </div>
           {overview ? (
             <div className="mt-3 space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div className="border border-line bg-ink p-2">
                   <div className="flex items-center justify-between">
                     <span className="text-muted">
@@ -1129,6 +1183,15 @@ export default function Dashboard() {
       />
 
       <MarketOutlookPanel />
+
+      <AlertsDrawer
+        open={alertsOpen}
+        onClose={() => setAlertsOpen(false)}
+        data={alerts}
+        defaultExchange={selectedEffective?.exchange ?? "NSE"}
+        defaultSymbol={selectedEffective?.tradingsymbol ?? "NIFTY 50"}
+        onRefresh={refreshListsAndQuotes}
+      />
     </main>
   );
 }

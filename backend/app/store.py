@@ -88,6 +88,12 @@ class MemoryStore:
         self._next_llm_audit_id = 1
         self.scheduler_job_runs: dict[tuple[str, str], dict] = {}
         self.market_reports: dict[tuple[date, str], dict] = {}
+        self.chart_drawings: dict[str, dict] = {}
+        self.price_alert_rules: dict[int, dict] = {}
+        self._next_alert_rule_id = 1
+        self.in_app_alerts: dict[int, dict] = {}
+        self._next_alert_id = 1
+        self._alert_dedupe_keys: set[str] = set()
         self.ensure_watchlist()
 
     def upsert_instruments(self, records: list[InstrumentRecord]) -> None:
@@ -736,6 +742,134 @@ class MemoryStore:
             reverse=True,
         )
         return [dict(r) for r in rows[:limit]]
+
+    def list_chart_drawings(
+        self,
+        *,
+        exchange: str,
+        tradingsymbol: str,
+        timeframe: str,
+    ) -> list[dict]:
+        ex = exchange.upper()
+        sym = tradingsymbol.upper()
+        rows = [
+            dict(d)
+            for d in self.chart_drawings.values()
+            if d["exchange"] == ex
+            and d["tradingsymbol"] == sym
+            and d["timeframe"] == timeframe
+        ]
+        rows.sort(key=lambda r: str(r.get("created_at") or ""))
+        return rows
+
+    def save_chart_drawing(self, drawing: dict) -> dict:
+        row = {
+            "id": str(drawing["id"]),
+            "exchange": str(drawing["exchange"]).upper(),
+            "tradingsymbol": str(drawing["tradingsymbol"]).upper(),
+            "timeframe": str(drawing["timeframe"]),
+            "kind": str(drawing["kind"]),
+            "points": list(drawing.get("points") or []),
+            "label": str(drawing.get("label") or ""),
+            "color": str(drawing.get("color") or "#60a5fa"),
+            "created_at": str(drawing.get("created_at") or datetime.now(UTC).isoformat()),
+        }
+        self.chart_drawings[row["id"]] = row
+        return dict(row)
+
+    def delete_chart_drawing(self, drawing_id: str) -> bool:
+        return self.chart_drawings.pop(drawing_id, None) is not None
+
+    def create_price_alert_rule(
+        self,
+        *,
+        exchange: str,
+        tradingsymbol: str,
+        condition: str,
+        target_price: Decimal,
+        now: datetime | None = None,
+    ) -> dict:
+        rid = self._next_alert_rule_id
+        self._next_alert_rule_id += 1
+        row = {
+            "id": rid,
+            "exchange": exchange.upper(),
+            "tradingsymbol": tradingsymbol.upper(),
+            "condition": condition,
+            "target_price": str(target_price),
+            "active": True,
+            "triggered_at": None,
+            "created_at": (now or datetime.now(UTC)).isoformat(),
+        }
+        self.price_alert_rules[rid] = row
+        return dict(row)
+
+    def list_price_alert_rules(self) -> list[dict]:
+        return [
+            dict(r)
+            for r in sorted(
+                self.price_alert_rules.values(),
+                key=lambda x: int(x["id"]),
+                reverse=True,
+            )
+        ]
+
+    def mark_price_alert_triggered(self, rule_id: int, triggered_at: datetime) -> None:
+        if rule_id in self.price_alert_rules:
+            self.price_alert_rules[rule_id]["active"] = False
+            self.price_alert_rules[rule_id]["triggered_at"] = triggered_at.isoformat()
+
+    def delete_price_alert_rule(self, rule_id: int) -> bool:
+        return self.price_alert_rules.pop(rule_id, None) is not None
+
+    def create_in_app_alert(
+        self,
+        *,
+        category: str,
+        severity: str,
+        title: str,
+        message: str,
+        exchange: str | None = None,
+        tradingsymbol: str | None = None,
+        dedupe_key: str | None = None,
+        now: datetime | None = None,
+    ) -> dict | None:
+        if dedupe_key and dedupe_key in self._alert_dedupe_keys:
+            return None
+        aid = self._next_alert_id
+        self._next_alert_id += 1
+        row = {
+            "id": aid,
+            "category": category,
+            "severity": severity,
+            "exchange": exchange.upper() if exchange else None,
+            "tradingsymbol": tradingsymbol.upper() if tradingsymbol else None,
+            "title": title,
+            "message": message,
+            "acknowledged": False,
+            "dedupe_key": dedupe_key,
+            "created_at": (now or datetime.now(UTC)).isoformat(),
+        }
+        self.in_app_alerts[aid] = row
+        if dedupe_key:
+            self._alert_dedupe_keys.add(dedupe_key)
+        return dict(row)
+
+    def list_in_app_alerts(self, *, unread_only: bool = False, limit: int = 50) -> list[dict]:
+        rows = sorted(
+            self.in_app_alerts.values(),
+            key=lambda x: int(x["id"]),
+            reverse=True,
+        )
+        if unread_only:
+            rows = [r for r in rows if not r["acknowledged"]]
+        return [dict(r) for r in rows[:limit]]
+
+    def acknowledge_in_app_alert(self, alert_id: int) -> bool:
+        if alert_id in self.in_app_alerts:
+            self.in_app_alerts[alert_id]["acknowledged"] = True
+            return True
+        return False
 
 
 class PostgresStore(MemoryStore):
@@ -2242,3 +2376,207 @@ class PostgresStore(MemoryStore):
             item["generated_at"] = item["generated_at"].isoformat()
             out.append(item)
         return out
+
+    def list_chart_drawings(
+        self,
+        *,
+        exchange: str,
+        tradingsymbol: str,
+        timeframe: str,
+    ) -> list[dict]:
+        rows = self.conn.execute(
+            """
+            SELECT id, exchange, tradingsymbol, timeframe, kind, points, label, color, created_at
+            FROM chart_drawings
+            WHERE exchange = %s AND tradingsymbol = %s AND timeframe = %s
+            ORDER BY created_at ASC
+            """,
+            (exchange.upper(), tradingsymbol.upper(), timeframe),
+        ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            item["created_at"] = item["created_at"].isoformat()
+            out.append(item)
+        return out
+
+    def save_chart_drawing(self, drawing: dict) -> dict:
+        import json
+
+        row = self.conn.execute(
+            """
+            INSERT INTO chart_drawings (
+              id, exchange, tradingsymbol, timeframe, kind, points, label, color
+            )
+            VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET
+              points = EXCLUDED.points,
+              label = EXCLUDED.label,
+              color = EXCLUDED.color
+            RETURNING id, exchange, tradingsymbol, timeframe, kind, points, label, color, created_at
+            """,
+            (
+                str(drawing["id"]),
+                str(drawing["exchange"]).upper(),
+                str(drawing["tradingsymbol"]).upper(),
+                str(drawing["timeframe"]),
+                str(drawing["kind"]),
+                json.dumps(drawing.get("points") or []),
+                str(drawing.get("label") or ""),
+                str(drawing.get("color") or "#60a5fa"),
+            ),
+        ).fetchone()
+        out = dict(row)
+        out["created_at"] = out["created_at"].isoformat()
+        super().save_chart_drawing(out)
+        return out
+
+    def delete_chart_drawing(self, drawing_id: str) -> bool:
+        cur = self.conn.execute("DELETE FROM chart_drawings WHERE id = %s", (drawing_id,))
+        super().delete_chart_drawing(drawing_id)
+        return bool(cur.rowcount)
+
+    def create_price_alert_rule(
+        self,
+        *,
+        exchange: str,
+        tradingsymbol: str,
+        condition: str,
+        target_price: Decimal,
+        now: datetime | None = None,
+    ) -> dict:
+        del now
+        row = self.conn.execute(
+            """
+            INSERT INTO price_alert_rules (exchange, tradingsymbol, condition, target_price)
+            VALUES (%s, %s, %s, %s)
+            RETURNING id, exchange, tradingsymbol, condition, target_price,
+                      active, triggered_at, created_at
+            """,
+            (exchange.upper(), tradingsymbol.upper(), condition, target_price),
+        ).fetchone()
+        out = dict(row)
+        out["target_price"] = str(out["target_price"])
+        out["triggered_at"] = out["triggered_at"].isoformat() if out["triggered_at"] else None
+        out["created_at"] = out["created_at"].isoformat()
+        self.price_alert_rules[int(out["id"])] = out
+        return out
+
+    def list_price_alert_rules(self) -> list[dict]:
+        rows = self.conn.execute(
+            """
+            SELECT id, exchange, tradingsymbol, condition, target_price,
+                   active, triggered_at, created_at
+            FROM price_alert_rules
+            ORDER BY id DESC
+            """
+        ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            item["target_price"] = str(item["target_price"])
+            item["triggered_at"] = (
+                item["triggered_at"].isoformat() if item["triggered_at"] else None
+            )
+            item["created_at"] = item["created_at"].isoformat()
+            out.append(item)
+        return out
+
+    def mark_price_alert_triggered(self, rule_id: int, triggered_at: datetime) -> None:
+        self.conn.execute(
+            "UPDATE price_alert_rules SET active = false, triggered_at = %s WHERE id = %s",
+            (triggered_at, rule_id),
+        )
+        super().mark_price_alert_triggered(rule_id, triggered_at)
+
+    def delete_price_alert_rule(self, rule_id: int) -> bool:
+        cur = self.conn.execute("DELETE FROM price_alert_rules WHERE id = %s", (rule_id,))
+        super().delete_price_alert_rule(rule_id)
+        return bool(cur.rowcount)
+
+    def create_in_app_alert(
+        self,
+        *,
+        category: str,
+        severity: str,
+        title: str,
+        message: str,
+        exchange: str | None = None,
+        tradingsymbol: str | None = None,
+        dedupe_key: str | None = None,
+        now: datetime | None = None,
+    ) -> dict | None:
+        del now
+        if dedupe_key:
+            row = self.conn.execute(
+                """
+                INSERT INTO in_app_alerts (
+                  category, severity, exchange, tradingsymbol, title, message, dedupe_key
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (dedupe_key) DO NOTHING
+                RETURNING id, category, severity, exchange, tradingsymbol,
+                          title, message, acknowledged, dedupe_key, created_at
+                """,
+                (
+                    category,
+                    severity,
+                    exchange.upper() if exchange else None,
+                    tradingsymbol.upper() if tradingsymbol else None,
+                    title,
+                    message,
+                    dedupe_key,
+                ),
+            ).fetchone()
+            if row is None:
+                return None
+        else:
+            row = self.conn.execute(
+                """
+                INSERT INTO in_app_alerts (
+                  category, severity, exchange, tradingsymbol, title, message, dedupe_key
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, NULL)
+                RETURNING id, category, severity, exchange, tradingsymbol,
+                          title, message, acknowledged, dedupe_key, created_at
+                """,
+                (
+                    category,
+                    severity,
+                    exchange.upper() if exchange else None,
+                    tradingsymbol.upper() if tradingsymbol else None,
+                    title,
+                    message,
+                ),
+            ).fetchone()
+        out = dict(row)
+        out["created_at"] = out["created_at"].isoformat()
+        return out
+
+    def list_in_app_alerts(self, *, unread_only: bool = False, limit: int = 50) -> list[dict]:
+        where = "WHERE acknowledged = false" if unread_only else ""
+        rows = self.conn.execute(
+            f"""
+            SELECT id, category, severity, exchange, tradingsymbol,
+                   title, message, acknowledged, dedupe_key, created_at
+            FROM in_app_alerts
+            {where}
+            ORDER BY id DESC
+            LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            item["created_at"] = item["created_at"].isoformat()
+            out.append(item)
+        return out
+
+    def acknowledge_in_app_alert(self, alert_id: int) -> bool:
+        cur = self.conn.execute(
+            "UPDATE in_app_alerts SET acknowledged = true WHERE id = %s",
+            (alert_id,),
+        )
+        super().acknowledge_in_app_alert(alert_id)
+        return bool(cur.rowcount)

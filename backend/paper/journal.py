@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from market.session import IST
 from setups.engine import RiskConfigData
@@ -35,16 +36,21 @@ def compute_journal_analytics(
 ) -> dict:
     closed = [t for t in trades if t.status == "closed" and t.pnl_inr is not None]
     by_day: dict[date, list[PaperTradeRecord]] = defaultdict(list)
+    by_week: dict[str, list[PaperTradeRecord]] = defaultdict(list)
     by_strategy: dict[str, list[PaperTradeRecord]] = defaultdict(list)
-    by_month: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    by_month_trades: dict[str, list[PaperTradeRecord]] = defaultdict(list)
     stop_violations = 0
     poor_rr_count = 0
 
     for trade in closed:
         day = (trade.closed_at or trade.opened_at).astimezone(IST).date()
+        iso_year, iso_week, _ = day.isocalendar()
+        week_key = f"{iso_year}-W{iso_week:02d}"
+        month_key = day.strftime("%Y-%m")
         by_day[day].append(trade)
+        by_week[week_key].append(trade)
         by_strategy[trade.setup_type].append(trade)
-        by_month[day.strftime("%Y-%m")] += trade.pnl_inr or Decimal("0")
+        by_month_trades[month_key].append(trade)
 
         risk_per_unit = abs(trade.entry_price - trade.stop_loss)
         if risk_per_unit > 0 and trade.exit_price is not None:
@@ -78,15 +84,48 @@ def compute_journal_analytics(
         )
     strategy_stats.sort(key=lambda item: Decimal(item["net_pnl_inr"]), reverse=True)
 
+    emotion_counts: dict[str, int] = defaultdict(int)
+    for entry in entries:
+        emo = (entry.emotional_notes or "").strip().lower()
+        if emo:
+            emotion_counts[emo] += 1
+
+    emotion_breakdown = [
+        {"emotion": k, "entries": v}
+        for k, v in sorted(emotion_counts.items(), key=lambda kv: kv[1], reverse=True)
+    ]
+
+    def _period_rows(groups: dict[Any, list[PaperTradeRecord]], key_name: str) -> list[dict]:
+        rows: list[dict] = []
+        for k, group in sorted(groups.items()):
+            net = sum((t.pnl_inr or Decimal("0") for t in group), Decimal("0"))
+            wins = sum(1 for t in group if (t.pnl_inr or Decimal("0")) > 0)
+            k_str = k.isoformat() if isinstance(k, date) else str(k)
+            rows.append(
+                {
+                    key_name: k_str,
+                    "trades": len(group),
+                    "wins": wins,
+                    "win_rate": f"{(wins / len(group) * 100):.1f}",
+                    "net_pnl_inr": f"{net:.2f}",
+                }
+            )
+        return rows
+
+    n_closed = len(closed)
+    clean_count = max(0, n_closed - stop_violations - poor_rr_count)
+    discipline_pct = f"{(clean_count / n_closed * 100):.1f}" if n_closed > 0 else None
+
     return {
         "total_journal_entries": len(entries),
-        "total_closed_trades": len(closed),
+        "total_closed_trades": n_closed,
         "overtrading_days": overtrading_days,
         "poor_rr_trades": poor_rr_count,
         "stop_violations": stop_violations,
+        "discipline_score_pct": discipline_pct,
         "best_strategies": strategy_stats,
-        "monthly_pnl": [
-            {"month": month, "net_pnl_inr": f"{pnl:.2f}"}
-            for month, pnl in sorted(by_month.items())
-        ],
+        "emotion_breakdown": emotion_breakdown,
+        "daily_pnl": _period_rows(by_day, "day"),
+        "weekly_pnl": _period_rows(by_week, "week"),
+        "monthly_pnl": _period_rows(by_month_trades, "month"),
     }

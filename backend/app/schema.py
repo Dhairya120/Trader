@@ -461,6 +461,47 @@ TABLES: tuple[str, ...] = (
       UNIQUE (report_date, kind)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS chart_drawings (
+      id text PRIMARY KEY,
+      exchange text NOT NULL,
+      tradingsymbol text NOT NULL,
+      timeframe text NOT NULL,
+      kind text NOT NULL CHECK (kind IN ('trendline', 'horizontal', 'fibonacci', 'rectangle')),
+      points jsonb NOT NULL DEFAULT '[]'::jsonb,
+      label text NOT NULL DEFAULT '',
+      color text NOT NULL DEFAULT '#60a5fa',
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS price_alert_rules (
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      exchange text NOT NULL,
+      tradingsymbol text NOT NULL,
+      condition text NOT NULL CHECK (condition IN ('above', 'below')),
+      target_price numeric NOT NULL,
+      active boolean NOT NULL DEFAULT true,
+      triggered_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS in_app_alerts (
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      category text NOT NULL CHECK (
+        category IN ('price_level', 'setup_triggered', 'news', 'risk_lockout')
+      ),
+      severity text NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
+      exchange text,
+      tradingsymbol text,
+      title text NOT NULL,
+      message text NOT NULL,
+      acknowledged boolean NOT NULL DEFAULT false,
+      dedupe_key text UNIQUE,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+    """,
 )
 
 OUTLOOK_APPEND_ONLY_SQL: tuple[str, ...] = (
