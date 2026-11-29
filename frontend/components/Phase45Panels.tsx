@@ -4,6 +4,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import {
   API_URL,
   type BacktestRun,
+  type CorporateActionItem,
   fetchJson,
   type JournalAnalytics,
   type JournalEntry,
@@ -64,6 +65,12 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
 
   const [backtests, setBacktests] = useState<BacktestRun[]>([]);
   const [scenarios, setScenarios] = useState<ScenarioResponse | null>(null);
+  const [corpActions, setCorpActions] = useState<CorporateActionItem[]>([]);
+  const [corpType, setCorpType] = useState<"split" | "bonus" | "dividend">("split");
+  const [corpDate, setCorpDate] = useState("2026-01-15");
+  const [corpRatioNum, setCorpRatioNum] = useState("2");
+  const [corpRatioDen, setCorpRatioDen] = useState("1");
+  const [corpStatus, setCorpStatus] = useState("");
 
   const loadAll = useCallback(async () => {
     const [cfgRes, stRes, setupRes, paperRes, journalRes, btRes] = await Promise.allSettled([
@@ -117,6 +124,18 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
       })
       .catch(() => {
         if (!controller.signal.aborted) setScenarios(null);
+      });
+    const caParams = new URLSearchParams({
+      exchange: selectedExchange,
+      tradingsymbol: selectedSymbol,
+    });
+    fetch(`${API_URL}/api/corporate-actions?${caParams}`, { signal: controller.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<{ actions: CorporateActionItem[] }>) : null))
+      .then((body) => {
+        setCorpActions(body?.actions ?? []);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCorpActions([]);
       });
     return () => controller.abort();
   }, [selectedExchange, selectedSymbol, timeframe]);
@@ -267,6 +286,39 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
       }),
     });
     await loadAll();
+  }
+
+  async function saveCorporateAction(event: FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    setCorpStatus("");
+    const res = await fetch(`${API_URL}/api/corporate-actions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        exchange: selected.exchange,
+        tradingsymbol: selected.tradingsymbol,
+        action_type: corpType,
+        ex_date: corpDate,
+        ratio_numerator: corpType === "dividend" ? null : corpRatioNum,
+        ratio_denominator: corpType === "dividend" ? null : corpRatioDen,
+        cash_amount: corpType === "dividend" ? corpRatioNum : null,
+        source: "manual_ui",
+      }),
+    });
+    if (!res.ok) {
+      setCorpStatus(`Failed (HTTP ${res.status})`);
+      return;
+    }
+    setCorpStatus("Saved");
+    const caParams = new URLSearchParams({
+      exchange: selected.exchange,
+      tradingsymbol: selected.tradingsymbol,
+    });
+    const listRes = await fetchJson<{ actions: CorporateActionItem[] }>(
+      `${API_URL}/api/corporate-actions?${caParams}`,
+    );
+    setCorpActions(listRes.actions ?? []);
   }
 
   const setupTypes = setupStyle === "intraday" ? INTRADAY_LIST : SWING_LIST;
@@ -572,6 +624,49 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
             <div className="border border-line bg-ink p-2 text-muted">
               Scenarios unavailable for {selected.tradingsymbol} until historical candles are synced.
             </div>
+          ) : null}
+          {selected ? (
+            <form
+              onSubmit={(e) => void saveCorporateAction(e)}
+              className="flex flex-wrap items-center gap-1.5 border border-line bg-ink p-2 text-[11px]"
+            >
+              <span className="text-muted">Corp Actions ({corpActions.length}):</span>
+              <select
+                aria-label="Corporate action type"
+                value={corpType}
+                onChange={(e) => setCorpType(e.target.value as "split" | "bonus" | "dividend")}
+                className="bg-panel px-1.5 py-0.5"
+              >
+                <option value="split">split</option>
+                <option value="bonus">bonus</option>
+                <option value="dividend">dividend</option>
+              </select>
+              <input
+                type="date"
+                aria-label="Ex date"
+                value={corpDate}
+                onChange={(e) => setCorpDate(e.target.value)}
+                className="bg-panel px-1.5 py-0.5"
+              />
+              <input
+                aria-label={corpType === "dividend" ? "Cash amount" : "Ratio numerator"}
+                value={corpRatioNum}
+                onChange={(e) => setCorpRatioNum(e.target.value)}
+                className="w-12 bg-panel px-1.5 py-0.5"
+              />
+              {corpType !== "dividend" ? (
+                <input
+                  aria-label="Ratio denominator"
+                  value={corpRatioDen}
+                  onChange={(e) => setCorpRatioDen(e.target.value)}
+                  className="w-12 bg-panel px-1.5 py-0.5"
+                />
+              ) : null}
+              <button type="submit" className="border border-line px-2 py-0.5 hover:border-white">
+                Add Action
+              </button>
+              {corpStatus ? <span className="text-up">{corpStatus}</span> : null}
+            </form>
           ) : null}
         </div>
       </div>

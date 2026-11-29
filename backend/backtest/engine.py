@@ -11,6 +11,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from indicators.structure import analyze_structure
 from indicators.ta import valid_bars
 from ingest.candles import Bar
+from market.session import IST
 from risk.costs import CostSchedule, estimate_trade_charges
 from risk.sizer import SizeRequest, size_position
 from setups.engine import RiskConfigData, _evaluate_rule
@@ -74,6 +75,7 @@ def run_backtest(
     adjustment_basis: str = "unknown",
     signal_fn: SignalFn | None = None,
     warmup: int = 25,
+    as_of_date: date | None = None,
 ) -> BacktestResult:
     """Execute bars sequentially with strict zero look-ahead.
 
@@ -82,6 +84,7 @@ def run_backtest(
     """
     clean = valid_bars(bars)
     evaluator = signal_fn or _evaluate_rule
+    effective_as_of = as_of_date or datetime.now(IST).date()
     equity = risk_config.capital
     peak = equity
     max_dd = Decimal("0")
@@ -128,7 +131,7 @@ def run_backtest(
                         min_reward_risk=risk_config.min_reward_risk,
                         style=style,
                         exchange=exchange,
-                        as_of_date=date.today(),
+                        as_of_date=effective_as_of,
                     )
                 )
                 if sized.rejected_reason is None and sized.quantity > 0:
@@ -246,6 +249,7 @@ def run_walk_forward(
     split_ratio: float = 0.7,
     adjustment_basis: str = "unknown",
     signal_fn: SignalFn | None = None,
+    as_of_date: date | None = None,
 ) -> dict[str, BacktestResult]:
     """Run in-sample and out-of-sample walk-forward validation."""
     clean = valid_bars(bars)
@@ -265,6 +269,7 @@ def run_walk_forward(
         in_sample=True,
         adjustment_basis=adjustment_basis,
         signal_fn=signal_fn,
+        as_of_date=as_of_date,
     )
     out_res = run_backtest(
         bars=out_bars,
@@ -279,6 +284,7 @@ def run_walk_forward(
         in_sample=False,
         adjustment_basis=adjustment_basis,
         signal_fn=signal_fn,
+        as_of_date=as_of_date,
     )
     return {"in_sample": in_res, "out_of_sample": out_res}
 

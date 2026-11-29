@@ -26,6 +26,7 @@ export default function MarketOutlookPanel() {
   const [data, setData] = useState<OutlookContextResponse | null>(null);
   const [diag, setDiag] = useState<OutlookDiagnosticsResponse | null>(null);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [resolveNote, setResolveNote] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -98,6 +99,23 @@ export default function MarketOutlookPanel() {
       setError(err instanceof Error ? err.message : "Refresh failed");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResolveDue = async () => {
+    setResolveNote("");
+    try {
+      const res = await fetchJson<{
+        checked: number;
+        resolved: number;
+        pending_bars: number;
+      }>(`${API_URL}/api/outlook/resolve`, { method: "POST" });
+      setResolveNote(`Resolved ${res.resolved}/${res.checked} (pending ${res.pending_bars})`);
+      if (showDiagnostics) {
+        await loadDiagnostics();
+      }
+    } catch (err) {
+      setResolveNote(err instanceof Error ? err.message : "Resolve failed");
     }
   };
 
@@ -266,14 +284,24 @@ export default function MarketOutlookPanel() {
           {/* Diagnostics View Only (Requirement #2): Shadow direction probabilities & Baselines */}
           {showDiagnostics && diag ? (
             <div className="space-y-2 border border-line bg-ink p-3">
-              <div className="flex items-center justify-between border-b border-line pb-1">
-                <strong className="text-[11px] uppercase tracking-wide text-muted">
-                  Diagnostics View (Shadow Mode & Baselines — Not Displayed on Main UI)
-                </strong>
-                <span className="text-[11px] text-muted">
-                  Hash: {diag.snapshot_hash.slice(0, 12)} · Train N={diag.train_bar_count}
-                </span>
-              </div>
+                <div className="flex items-center justify-between border-b border-line pb-1">
+                  <strong className="text-[11px] uppercase tracking-wide text-muted">
+                    Diagnostics View (Shadow Mode & Baselines — Not Displayed on Main UI)
+                  </strong>
+                  <div className="flex items-center gap-2 text-[11px] text-muted">
+                    <button
+                      type="button"
+                      onClick={() => void handleResolveDue()}
+                      className="border border-line px-1.5 py-0.5 text-muted hover:border-white"
+                    >
+                      Resolve Due
+                    </button>
+                    {resolveNote ? <span className="text-up">{resolveNote}</span> : null}
+                    <span>
+                      Hash: {diag.snapshot_hash.slice(0, 12)} · Train N={diag.train_bar_count}
+                    </span>
+                  </div>
+                </div>
               <div className="grid gap-2 md:grid-cols-3">
                 <div className="border border-line p-2">
                   <div className="text-[11px] text-muted">Shadow: Multinomial Logistic</div>

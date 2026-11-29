@@ -144,7 +144,7 @@ def main() -> int:
         try:
             has_ts = migrate(admin_conn)
             ensure_outlook_restricted_role(admin_conn, role_name=role_name, role_password=role_pw)
-            mode = "TimescaleDB" if has_ts else "plain PostgreSQL 16"
+            mode = "TimescaleDB" if has_ts else "plain PostgreSQL 16 or newer"
             checks.append(
                 ("1_schema_and_triggers", "VERIFIED", f"migrate() [{VERIFY_DB_NAME}, {mode}] ok")
             )

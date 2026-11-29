@@ -300,3 +300,72 @@ def test_phase4_and_phase5_api_endpoints():
         sc = client.get("/api/scenarios", params={"exchange": "NSE", "tradingsymbol": "NIFTY 50"})
         assert sc.status_code == 200
         assert "scenarios" in sc.json()
+
+        ca_post = client.post(
+            "/api/corporate-actions",
+            json={
+                "exchange": "NSE",
+                "tradingsymbol": "NIFTY 50",
+                "action_type": "split",
+                "ex_date": "2026-01-15",
+                "ratio_numerator": "2",
+                "ratio_denominator": "1",
+                "source": "manual_ui",
+            },
+        )
+        assert ca_post.status_code == 200
+        ca_get = client.get(
+            "/api/corporate-actions",
+            params={"exchange": "NSE", "tradingsymbol": "NIFTY 50"},
+        )
+        assert ca_get.status_code == 200
+        assert len(ca_get.json()["actions"]) == 1
+        assert ca_get.json()["actions"][0]["action_type"] == "split"
+
+
+def test_backtest_as_of_date_respects_cost_expiry_without_wall_clock():
+    costs = load_cost_schedule(COSTS_PATH)
+    cfg = RiskConfigData()
+    base = datetime(2026, 1, 1, 9, 15, tzinfo=IST)
+    bars = [
+        _bar(
+            base + timedelta(days=i),
+            100 + i * 0.5,
+            102 + i * 0.5,
+            99 + i * 0.5,
+            101 + i * 0.5,
+            500,
+        )
+        for i in range(40)
+    ]
+
+    def always_long(prefix, _strategy):
+        if len(prefix) == 26:
+            c = prefix[-1].close or Decimal("0")
+            return ("long", c, c - Decimal("5"), ["test"], "inv")
+        return None
+
+    fresh = run_backtest(
+        bars=bars,
+        strategy="test",
+        style="swing",
+        exchange="NSE",
+        tradingsymbol="INFY",
+        risk_config=cfg,
+        costs=costs,
+        signal_fn=always_long,
+        as_of_date=date(2026, 11, 29),
+    )
+    stale = run_backtest(
+        bars=bars,
+        strategy="test",
+        style="swing",
+        exchange="NSE",
+        tradingsymbol="INFY",
+        risk_config=cfg,
+        costs=costs,
+        signal_fn=always_long,
+        as_of_date=date(2028, 1, 1),
+    )
+    assert len(fresh.trades) == 1
+    assert len(stale.trades) == 0

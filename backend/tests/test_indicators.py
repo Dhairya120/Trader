@@ -1,8 +1,10 @@
 """Unit tests for Phase 2 indicators, structure detection, breadth, and resampling."""
 
+import math
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+import pytest
 from indicators.structure import analyze_structure
 from indicators.ta import (
     adx,
@@ -108,6 +110,124 @@ def test_bollinger_atr_macd_supertrend_adx_stochrsi_and_insufficient_history():
     assert adx_pt is not None and adx_pt.adx is not None
     srsi = stoch_rsi(closes)[-1]
     assert srsi is not None and srsi.d is not None
+
+
+def test_remaining_indicators_exact_reference_values():
+    base = datetime(2026, 2, 2, 9, 15, tzinfo=IST)
+
+    # 1. Bollinger Bands (period=3, std=2.0): population std
+    bb = bollinger([10.0, 12.0, 14.0, 16.0], period=3, num_std=2.0)
+    assert bb[:2] == [None, None]
+    exp_std = math.sqrt(8.0 / 3.0)
+    assert bb[2] is not None
+    assert bb[2].middle == pytest.approx(12.0, abs=1e-9)
+    assert bb[2].upper == pytest.approx(12.0 + 2.0 * exp_std, abs=1e-9)
+    assert bb[2].lower == pytest.approx(12.0 - 2.0 * exp_std, abs=1e-9)
+    assert bb[2].bandwidth == pytest.approx((4.0 * exp_std) / 12.0, abs=1e-9)
+    assert bb[2].pct_b == pytest.approx((14.0 - (12.0 - 2.0 * exp_std)) / (4.0 * exp_std), abs=1e-9)
+    assert bb[3] is not None
+    assert bb[3].middle == pytest.approx(14.0, abs=1e-9)
+
+    # 2. ATR (Wilder smoothing, period=3) with overnight gap TR=[4, 6, 3, 5]
+    atr_bars = [
+        _bar(base, 100, 102, 98, 100),
+        _bar(base + timedelta(days=1), 101, 104, 100, 103),
+        _bar(base + timedelta(days=2), 106, 109, 105, 108),
+        _bar(base + timedelta(days=3), 107, 109, 106, 107),
+        _bar(base + timedelta(days=4), 107, 112, 108, 110),
+    ]
+    atr_vals = atr(atr_bars, period=3)
+    assert atr_vals[:3] == [None, None, None]
+    assert atr_vals[3] == pytest.approx(13.0 / 3.0, abs=1e-9)
+    assert atr_vals[4] == pytest.approx(41.0 / 9.0, abs=1e-9)
+
+    # 3. MACD (fast=2, slow=4, signal=2) worked EMA chain
+    macd_pts = macd([10.0, 12.0, 14.0, 16.0, 22.0], fast=2, slow=4, signal=2)
+    assert macd_pts[:3] == [None, None, None]
+    assert macd_pts[3] is not None
+    assert macd_pts[3].macd == pytest.approx(2.0, abs=1e-9)
+    assert macd_pts[3].signal is None
+    exp_macd4 = (59.0 / 3.0) - 16.6
+    exp_sig4 = (2.0 + exp_macd4) / 2.0
+    assert macd_pts[4] is not None
+    assert macd_pts[4].macd == pytest.approx(exp_macd4, abs=1e-9)
+    assert macd_pts[4].signal == pytest.approx(exp_sig4, abs=1e-9)
+    assert macd_pts[4].histogram == pytest.approx(exp_macd4 - exp_sig4, abs=1e-9)
+
+    # 4. Supertrend (period=2, mult=2.0) initial bullish -> ratchet -> flip bearish
+    # bar2: ATR=4 -> hl2=104, upper=112, lower=96, close=104 >= 96 => bullish @ 96
+    # bar3: ATR=4 -> hl2=106, basic_lower=98 > 96 => final_lower=98 => bullish @ 98
+    # bar4: TR=16, ATR=10 -> close=92 < final_lower=98 => flip bearish @ final_upper=112
+    st_bars = [
+        _bar(base, 100, 102, 98, 100),
+        _bar(base + timedelta(days=1), 101, 104, 100, 102),
+        _bar(base + timedelta(days=2), 103, 106, 102, 104),
+        _bar(base + timedelta(days=3), 105, 108, 104, 106),
+        _bar(base + timedelta(days=4), 105, 106, 90, 92),
+    ]
+    st_pts = supertrend(st_bars, period=2, multiplier=2.0)
+    assert st_pts[:2] == [None, None]
+    assert st_pts[2] is not None and st_pts[2].direction == "bullish"
+    assert st_pts[2].value == pytest.approx(96.0, abs=1e-9)
+    assert st_pts[3] is not None and st_pts[3].direction == "bullish"
+    assert st_pts[3].value == pytest.approx(98.0, abs=1e-9)
+    assert st_pts[4] is not None and st_pts[4].direction == "bearish"
+    assert st_pts[4].value == pytest.approx(112.0, abs=1e-9)
+
+    # 5. ADX (Wilder period=2): worked +DI, -DI, DX, ADX check
+    adx_bars = [
+        _bar(base, 100, 102, 98, 100),
+        _bar(base + timedelta(days=1), 101, 105, 100, 104),  # up=3, down=-2 -> pdm=3, mdm=0, TR=5
+        _bar(base + timedelta(days=2), 104, 107, 101, 102),  # up=2, down=-1 -> pdm=2, mdm=0, TR=6
+        # bar2 (idx=1): sm_tr=11, sm_pdm=5, sm_mdm=0 -> pdi=500/11, mdi=0, dx=100
+        _bar(base + timedelta(days=3), 102, 104, 98, 99),    # pdm=0, mdm=3, TR=6
+        # bar3 (idx=2): sm_tr=11.5, sm_pdm=2.5, sm_mdm=3 -> pdi=250/11.5, mdi=300/11.5
+        _bar(base + timedelta(days=4), 99, 106, 99, 105),    # up=2, down=-1 -> pdm=2, mdm=0, TR=7
+    ]
+    adx_pts = adx(adx_bars, period=2)
+    assert adx_pts[:2] == [None, None]
+    assert adx_pts[2] is not None
+    assert adx_pts[2].adx is None
+    assert adx_pts[2].plus_di == pytest.approx(500.0 / 11.0, abs=1e-9)
+    assert adx_pts[2].minus_di == pytest.approx(0.0, abs=1e-9)
+    pdi3 = 100.0 * (2.5 / 11.5)
+    mdi3 = 100.0 * (3.0 / 11.5)
+    dx3 = 100.0 * abs(pdi3 - mdi3) / (pdi3 + mdi3)
+    assert adx_pts[3] is not None
+    assert adx_pts[3].plus_di == pytest.approx(pdi3, abs=1e-9)
+    assert adx_pts[3].minus_di == pytest.approx(mdi3, abs=1e-9)
+    assert adx_pts[3].adx == pytest.approx((100.0 + dx3) / 2.0, abs=1e-9)
+    sm_tr4 = 11.5 - (11.5 / 2.0) + 7.0
+    sm_pdm4 = 2.5 - (2.5 / 2.0) + 2.0
+    sm_mdm4 = 3.0 - (3.0 / 2.0) + 0.0
+    pdi4 = 100.0 * (sm_pdm4 / sm_tr4)
+    mdi4 = 100.0 * (sm_mdm4 / sm_tr4)
+    dx4 = 100.0 * abs(pdi4 - mdi4) / (pdi4 + mdi4)
+    assert adx_pts[4] is not None
+    assert adx_pts[4].adx == pytest.approx((((100.0 + dx3) / 2.0) + dx4) / 2.0, abs=1e-9)
+
+    # 6. StochRSI (rsi_period=3, stoch_period=3, k_smooth=2, d_smooth=2)
+    s_closes = [10.0, 11.0, 12.0, 13.0, 12.0, 11.0, 13.0, 14.0, 13.0]
+    r_vals = rsi(s_closes, period=3)
+    # Explicit RSI checks: first at idx=3 has gains=(1+1+1)/3=1, losses=0 => 100
+    assert r_vals[3] == pytest.approx(100.0, abs=1e-9)
+    # Raw RSI values from idx 3..8:
+    raw_r = [v for v in r_vals if v is not None]
+    raw_stoch = []
+    for pos in range(2, len(raw_r)):
+        win = raw_r[pos - 2 : pos + 1]
+        lo, hi = min(win), max(win)
+        raw_stoch.append(50.0 if hi == lo else ((raw_r[pos] - lo) / (hi - lo)) * 100.0)
+    # With k_smooth=2, d_smooth=2: first valid d occurs at stoch index 2 (bar index 3 + 2 + 2 = 7)
+    s_pts = stoch_rsi(s_closes, rsi_period=3, stoch_period=3, k_smooth=2, d_smooth=2)
+    assert s_pts[6] is not None
+    assert s_pts[6].k == pytest.approx((raw_stoch[0] + raw_stoch[1]) / 2.0, abs=1e-9)
+    assert s_pts[6].d is None
+    k1 = (raw_stoch[0] + raw_stoch[1]) / 2.0
+    k2 = (raw_stoch[1] + raw_stoch[2]) / 2.0
+    assert s_pts[7] is not None
+    assert s_pts[7].k == pytest.approx(k2, abs=1e-9)
+    assert s_pts[7].d == pytest.approx((k1 + k2) / 2.0, abs=1e-9)
 
 
 def test_structure_hh_hl_and_breakout():

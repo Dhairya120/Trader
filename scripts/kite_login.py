@@ -40,7 +40,7 @@ _captured: dict[str, str] = {}
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:  # noqa: N802 (http.server naming)
+    def do_GET(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path != urlparse(REDIRECT_URL).path:
             self.send_response(404)

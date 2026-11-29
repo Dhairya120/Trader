@@ -930,6 +930,7 @@ def create_app(
             costs=app.state.costs,
             min_sample_size=body.min_sample_size,
             adjustment_basis=basis,
+            as_of_date=now.astimezone(IST).date(),
         )
         in_id = app.state.store.save_backtest_run(wf["in_sample"])
         out_id = app.state.store.save_backtest_run(wf["out_of_sample"])
@@ -966,6 +967,34 @@ def create_app(
             horizon_bars=horizon_bars,
             min_sample_size=min_sample_size,
         )
+
+    @app.get("/api/corporate-actions")
+    def list_corporate_actions_route(exchange: str = "NSE", tradingsymbol: str = "NIFTY 50"):
+        ex_clean = exchange.strip().upper()
+        sym_clean = tradingsymbol.strip().upper()
+        row = app.state.store.get(ex_clean, sym_clean)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Instrument not in dump")
+        actions = app.state.store.list_corporate_actions(row.id)
+        return {
+            "actions": [
+                {
+                    "exchange": ex_clean,
+                    "tradingsymbol": sym_clean,
+                    "action_type": a.action_type,
+                    "ex_date": a.ex_date.isoformat(),
+                    "ratio_numerator": (
+                        str(a.ratio_numerator) if a.ratio_numerator is not None else None
+                    ),
+                    "ratio_denominator": (
+                        str(a.ratio_denominator) if a.ratio_denominator is not None else None
+                    ),
+                    "cash_amount": str(a.cash_amount) if a.cash_amount is not None else None,
+                    "source": a.source,
+                }
+                for a in actions
+            ]
+        }
 
     @app.post("/api/corporate-actions")
     def add_corporate_action(body: CorpActionIn):

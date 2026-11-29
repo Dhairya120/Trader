@@ -387,6 +387,17 @@ export type BacktestRun = {
   adjustment_warning: string | null;
 };
 
+export type CorporateActionItem = {
+  exchange: string;
+  tradingsymbol: string;
+  action_type: string;
+  ex_date: string;
+  ratio_numerator: string | null;
+  ratio_denominator: string | null;
+  cash_amount: string | null;
+  source: string;
+};
+
 export type ScenarioResponse = {
   exchange: string;
   tradingsymbol: string;

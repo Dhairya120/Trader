@@ -1,4 +1,4 @@
-"""Idempotent local PostgreSQL 16 bootstrap for the Market Outlook append-only ledger.
+"""Idempotent local PostgreSQL 16 or newer (tested on 19) bootstrap for the Market Outlook append-only ledger.
 
 Creates owner role `trader` (LOGIN CREATEROLE) and database `market`, generates
 distinct 32-character alphanumeric passwords via `secrets`, and updates `.env`
@@ -116,7 +116,7 @@ def _update_env_in_place(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Provision local PostgreSQL 16 role/db and .env ledger settings."
+        description="Provision local PostgreSQL 16 or newer (tested on 19) role/db and .env ledger settings."
     )
     parser.add_argument("--host", default="localhost")
     parser.add_argument("--port", type=int, default=5432)
@@ -132,8 +132,8 @@ def main() -> int:
     if not _check_port(connect_host, args.port):
         print(
             f"FAILED [connect]: PostgreSQL is not reachable on {args.host}:{args.port}. "
-            'The PostgreSQL service may be stopped, so start "postgresql-x64-16" '
-            "in Windows Services and try again."
+            'The PostgreSQL service may be stopped, so start "postgresql-x64-19" '
+            '(or "postgresql-x64-16") in Windows Services and try again.'
         )
         return 1
 
