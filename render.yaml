@@ -1,5 +1,4 @@
-# Render Blueprint for hosting the persistent Python FastAPI backend cleanly
-# (keeps repo-root config/ and data/, supports WebSockets /ws/market).
+# Render Blueprint for hosting both Backend API (Python/Docker) and Frontend UI (Next.js/Docker)
 services:
   - type: web
     name: market-terminal-backend
@@ -15,11 +14,11 @@ services:
         value: simulated
       - key: APP_SECRET
         generateValue: true
-      - key: CORS_ORIGINS
-        value: https://frontend-phi-two-36.vercel.app
-      - key: DATABASE_URL
-        sync: false
       - key: OUTLOOK_LEDGER_DATABASE_URL
+        value: postgresql://outlook_writer:renderpass123@127.0.0.1:5432/market
+      - key: CORS_ORIGINS
+        value: https://market-terminal-frontend.onrender.com,https://frontend-phi-two-36.vercel.app
+      - key: DATABASE_URL
         sync: false
       - key: KITE_API_KEY
         sync: false
@@ -30,3 +29,12 @@ services:
       - key: GROQ_API_KEY
         sync: false
 
+  - type: web
+    name: market-terminal-frontend
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: .
+    plan: free
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        value: https://trader-ieyh.onrender.com

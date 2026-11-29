@@ -433,6 +433,14 @@ def test_root_endpoint_and_docker_config_files():
     assert "COPY data ./data" in backend_df
     assert "pip install --no-cache-dir -e ./backend" in backend_df
 
+    frontend_df = (repo_root / "frontend" / "Dockerfile").read_text(encoding="utf-8")
+    assert "NEXT_PUBLIC_API_URL" in frontend_df
+    assert "./node_modules/.bin/next start" in frontend_df
+
+    render_cfg = yaml.safe_load((repo_root / "render.yaml").read_text(encoding="utf-8"))
+    service_names = {svc["name"] for svc in render_cfg["services"]}
+    assert {"market-terminal-backend", "market-terminal-frontend"} <= service_names
+
     dockerignore = (repo_root / ".dockerignore").read_text(encoding="utf-8")
     assert ".env" in dockerignore
     assert ".kite_token.json" in dockerignore
