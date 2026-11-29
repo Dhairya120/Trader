@@ -57,6 +57,9 @@ export default function PriceChart({
   const toolRef = useRef<DrawingTool>(drawTool);
   const pendingRef = useRef<ChartDrawingPoint | null>(pendingPt);
   const ctxRef = useRef({ exchange, tradingsymbol, timeframe });
+  const chartRef = useRef<IChartApi | null>(null);
+  const visibleRangeRef = useRef<{ from: number; to: number } | null>(null);
+  const seriesKeyRef = useRef<string>("");
 
   useEffect(() => {
     toolRef.current = drawTool;
@@ -158,17 +161,72 @@ export default function PriceChart({
     }
   };
 
+  const zoomBy = (factor: number) => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    if (!range) return;
+    const span = range.to - range.from;
+    const nextSpan = Math.max(12, Math.min(500, span * factor));
+    const right = range.to;
+    const nextRange = { from: right - nextSpan, to: right };
+    visibleRangeRef.current = nextRange;
+    chart.timeScale().setVisibleLogicalRange(nextRange);
+  };
+
+  const resetZoom = () => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const total = candles.filter((bar) => bar.open && bar.high && bar.low && bar.close).length;
+    if (total === 0) return;
+    const nextRange =
+      total > 75 ? { from: total - 75, to: total + 3 } : { from: -2, to: total + 2 };
+    visibleRangeRef.current = nextRange;
+    chart.timeScale().setVisibleLogicalRange(nextRange);
+  };
+
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
+    const seriesKey = `${exchange}:${tradingsymbol}:${timeframe}`;
+    if (seriesKeyRef.current !== seriesKey) {
+      seriesKeyRef.current = seriesKey;
+      visibleRangeRef.current = null;
+    }
+
     const chart: IChartApi = createChart(node, {
-      layout: { background: { color: "#14181f" }, textColor: "#8b97a8" },
-      grid: { vertLines: { color: "#222833" }, horzLines: { color: "#222833" } },
-      rightPriceScale: { borderColor: "#2a3140" },
-      timeScale: { borderColor: "#2a3140", timeVisible: true, secondsVisible: false },
+      layout: {
+        background: { color: "transparent" },
+        textColor: "rgba(226, 232, 240, 0.7)",
+      },
+      grid: {
+        vertLines: { color: "rgba(255, 255, 255, 0.04)" },
+        horzLines: { color: "rgba(255, 255, 255, 0.04)" },
+      },
+      rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.08)" },
+      timeScale: {
+        borderColor: "rgba(255, 255, 255, 0.08)",
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 4,
+        barSpacing: 9,
+        minBarSpacing: 2,
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: true,
+      },
+      handleScale: {
+        axisPressedMouseMove: true,
+        mouseWheel: true,
+        pinch: true,
+      },
       crosshair: { mode: 0 },
       autoSize: true,
     });
+    chartRef.current = chart;
     const rows = candles.filter((bar) => bar.open && bar.high && bar.low && bar.close);
     let mainSeries: ISeriesApi<"Candlestick"> | ISeriesApi<"Line">;
     if (mode === "line") {
@@ -379,8 +437,24 @@ export default function PriceChart({
       setDrawTool("none");
     });
 
-    chart.timeScale().fitContent();
+    if (visibleRangeRef.current) {
+      chart.timeScale().setVisibleLogicalRange(visibleRangeRef.current);
+    } else if (rows.length > 75) {
+      const initialRange = { from: rows.length - 75, to: rows.length + 3 };
+      visibleRangeRef.current = initialRange;
+      chart.timeScale().setVisibleLogicalRange(initialRange);
+    } else {
+      chart.timeScale().fitContent();
+    }
+
+    const onRangeChange = (range: { from: number; to: number } | null) => {
+      if (range) visibleRangeRef.current = range;
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange);
+
     return () => {
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange);
+      chartRef.current = null;
       for (const p of attachedPrimitives) {
         try {
           mainSeries.detachPrimitive(p);
@@ -390,11 +464,11 @@ export default function PriceChart({
       }
       chart.remove();
     };
-  }, [candles, mode, overlays, srZones, toggles, activeSetup, drawings, addDrawing]);
+  }, [candles, mode, overlays, srZones, toggles, activeSetup, drawings, addDrawing, exchange, tradingsymbol, timeframe]);
 
   return (
     <div className="relative">
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-1.5 text-[11px] text-muted">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.08] px-4 py-2 text-[11px] text-white/55">
         <span>Draw:</span>
         {(
           [
@@ -412,8 +486,8 @@ export default function PriceChart({
               setDrawTool(item.key);
               setPendingPt(null);
             }}
-            className={`border px-1.5 py-0.5 ${
-              drawTool === item.key ? "border-white bg-ink text-white" : "border-line text-muted"
+            className={`rounded-lg px-2 py-0.5 transition-all ${
+              drawTool === item.key ? "glass-pill-active" : "glass-btn text-white/60"
             }`}
           >
             {item.label}
@@ -424,19 +498,45 @@ export default function PriceChart({
             <button
               type="button"
               onClick={undoDrawing}
-              className="border border-line px-1.5 py-0.5 hover:border-white"
+              className="glass-btn px-2 py-0.5"
             >
               Undo ({drawings.length})
             </button>
             <button
               type="button"
               onClick={clearDrawings}
-              className="border border-line px-1.5 py-0.5 hover:text-down"
+              className="glass-btn px-2 py-0.5 hover:text-down"
             >
               Clear
             </button>
           </>
         ) : null}
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => zoomBy(0.7)}
+            title="Zoom in"
+            className="glass-btn px-2 py-0.5 font-mono"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={() => zoomBy(1.4)}
+            title="Zoom out"
+            className="glass-btn px-2 py-0.5 font-mono"
+          >
+            -
+          </button>
+          <button
+            type="button"
+            onClick={resetZoom}
+            title="Reset zoom to last 75 candles"
+            className="glass-btn px-2 py-0.5"
+          >
+            Reset
+          </button>
+        </div>
         {drawTool !== "none" ? (
           <span className="text-amber-300">
             {drawTool === "horizontal"
@@ -447,7 +547,7 @@ export default function PriceChart({
           </span>
         ) : null}
         {activeSetup && activeSetup.status === "actionable" ? (
-          <span className="ml-auto border border-up px-1.5 py-0.5 text-[10px] text-up">
+          <span className="rounded-full border border-up/40 bg-up/10 px-2 py-0.5 text-[10px] text-up">
             Overlay: {activeSetup.setup_type} ({activeSetup.entry_low} / STOP {activeSetup.stop_loss} / T1 {activeSetup.target_1})
           </span>
         ) : null}
@@ -455,7 +555,7 @@ export default function PriceChart({
       <div className="relative h-[420px] w-full">
         <div ref={ref} className="h-full w-full" />
         {isSimulated ? (
-          <div className="pointer-events-none absolute bottom-3 left-3 z-10 border border-amber-300/60 bg-ink/80 px-2 py-1 text-[10px] font-semibold uppercase tracking-widest text-amber-300">
+          <div className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-lg border border-amber-300/40 bg-[#060911]/80 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-amber-300 backdrop-blur-md">
             SIMULATED / FIXTURE DATA — NOT LIVE MARKET
           </div>
         ) : null}
