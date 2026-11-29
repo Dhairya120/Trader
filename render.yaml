@@ -16,7 +16,7 @@ services:
       - key: APP_SECRET
         generateValue: true
       - key: CORS_ORIGINS
-        sync: false
+        value: https://frontend-phi-two-36.vercel.app
       - key: DATABASE_URL
         sync: false
       - key: OUTLOOK_LEDGER_DATABASE_URL
@@ -29,3 +29,4 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
+
