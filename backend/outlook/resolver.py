@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from indicators.ta import atr, valid_bars
 from ingest.candles import Bar
+from market.session import IST
 
 from outlook.ledger import (
     ForecastRecord,
@@ -17,6 +18,10 @@ from outlook.ledger import (
     require_postgres_store,
 )
 from outlook.model import classify_return
+
+
+def _ist_date(dt: datetime) -> date:
+    return (dt.replace(tzinfo=IST) if dt.tzinfo is None else dt.astimezone(IST)).date()
 
 
 def resolve_forecast_against_bars(
@@ -45,15 +50,15 @@ def resolve_forecast_against_bars(
 
     if forecast.horizon in {"pre_market", "next_session"}:
         # Entry reference close = last official daily bar closed on/before decision_time
-        dec_day = forecast.decision_time.date()
-        tgt_day = forecast.target_time.date()
+        dec_day = _ist_date(forecast.decision_time)
+        tgt_day = _ist_date(forecast.target_time)
 
         if forecast.horizon == "pre_market":
-            entry_candidates = [b for b in clean if b.open_time.date() < tgt_day]
+            entry_candidates = [b for b in clean if _ist_date(b.open_time) < tgt_day]
         else:
-            entry_candidates = [b for b in clean if b.open_time.date() <= dec_day]
+            entry_candidates = [b for b in clean if _ist_date(b.open_time) <= dec_day]
 
-        target_candidates = [b for b in clean if b.open_time.date() == tgt_day]
+        target_candidates = [b for b in clean if _ist_date(b.open_time) == tgt_day]
         if not entry_candidates or not target_candidates:
             return None
         entry_bar = entry_candidates[-1]

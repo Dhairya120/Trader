@@ -1494,3 +1494,61 @@ def test_open_store_connects_as_restricted_role_not_owner(monkeypatch, tmp_path)
         assert False, "Startup must fail if OUTLOOK_LEDGER_DATABASE_URL connects as table owner"
     except RuntimeError as exc:
         assert "expected restricted role" in str(exc)
+
+
+def test_resolver_handles_utc_returned_midnight_ist_daily_bars():
+    """Verify Postgres UTC-returned midnight-IST candles match IST trading dates cleanly."""
+    from datetime import UTC
+
+    from outlook.ledger import ForecastRecord
+    from outlook.resolver import resolve_forecast_against_bars
+
+    dec_utc = datetime(2026, 11, 27, 15, 35, tzinfo=IST).astimezone(UTC)
+    tgt_utc = datetime(2026, 11, 30, 15, 30, tzinfo=IST).astimezone(UTC)
+    # 00:00 IST on Nov 27 & Nov 30 stored in UTC become 18:30 UTC of Nov 26 & Nov 29!
+    entry_utc = datetime(2026, 11, 27, 0, 0, tzinfo=IST).astimezone(UTC)
+    target_utc = datetime(2026, 11, 30, 0, 0, tzinfo=IST).astimezone(UTC)
+
+    fc = ForecastRecord(
+        id=1,
+        forecast_group_id="g1",
+        created_at_utc=dec_utc,
+        instrument_id=1,
+        exchange="NSE",
+        tradingsymbol="NIFTY 50",
+        horizon="next_session",
+        forecast_type="direction",
+        model_name="multinomial_logistic",
+        model_role="shadow",
+        decision_time=dec_utc,
+        target_time=tgt_utc,
+        model_version="v2",
+        feature_snapshot={},
+        feature_hash="h",
+        feature_availability={},
+        prob_up=0.4,
+        prob_flat=0.3,
+        prob_down=0.3,
+        prob_intervals=None,
+        expected_range_pct=None,
+        vol_pred_abs_pct=None,
+        vol_pred_hl_pct=None,
+        news_tilt_snapshot={},
+        gating_flags={},
+        bias_label="CONTEXT_ONLY",
+        no_call_reason=None,
+        data_freshness="LIVE",
+        is_simulated=False,
+        shadow_mode=True,
+    )
+    bars = [
+        Bar(entry_utc, Decimal("25000"), Decimal("25100"), Decimal("24950"), Decimal("25050"),
+            None, False, source="kite"),
+        Bar(target_utc, Decimal("25060"), Decimal("25220"), Decimal("25010"), Decimal("25200"),
+            None, False, source="kite"),
+    ]
+    out = resolve_forecast_against_bars(fc, bars, as_of=tgt_utc + timedelta(minutes=5))
+    assert out is not None
+    assert out.entry_price == 25050.0
+    assert out.exit_price == 25200.0
+    assert out.realised_class == "UP"

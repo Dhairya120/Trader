@@ -267,19 +267,6 @@ def main() -> int:
             ids = []
             checks.append(("3_restricted_role_insert", "FAILED", str(exc)))
 
-        row_id = ids[0] if ids else 1
-        for check_key, conn_obj, sql in (
-            ("4_app_update_blocked", app_conn, f"UPDATE outlook_forecasts SET bias_label = 'UP' WHERE id = {row_id}"),
-            ("5_app_delete_blocked", app_conn, f"DELETE FROM outlook_forecasts WHERE id = {row_id}"),
-            ("6_app_truncate_blocked", app_conn, "TRUNCATE TABLE outlook_forecasts"),
-            ("7_owner_truncate_blocked", admin_conn, "TRUNCATE TABLE outlook_forecasts"),
-        ):
-            try:
-                conn_obj.execute(sql)
-                checks.append((check_key, "FAILED", f"Succeeded unexpectedly: {sql}"))
-            except psycopg.Error as exc:
-                checks.append((check_key, "VERIFIED", f"Blocked with {type(exc).__name__}"))
-
         try:
             admin_store.save_candles(
                 inst.id,
@@ -314,15 +301,65 @@ def main() -> int:
             sc = load_scorecard(
                 app_store, exchange="NSE", tradingsymbol="NIFTY 50", horizon="next_session"
             )
-            checks.append(
-                (
-                    "8_resolver_and_scorecard",
-                    "VERIFIED",
-                    f"resolved={resolved}, pairs={len(pairs)}, scorecard_n={sc.resolved_n}",
-                )
+            assert resolved["resolved"] >= 3, (
+                f"Expected >= 3 resolved forecasts, got {resolved}"
+            )
+            assert len(pairs) >= 3, f"Expected >= 3 resolved pairs, got {len(pairs)}"
+            assert sc.resolved_n >= 1, f"Expected scorecard resolved_n >= 1, got {sc}"
+            checks_8 = (
+                "8_resolver_and_scorecard",
+                "VERIFIED",
+                f"resolved={resolved}, pairs={len(pairs)}, scorecard_n={sc.resolved_n}",
             )
         except (psycopg.Error, AssertionError) as exc:
-            checks.append(("8_resolver_and_scorecard", "FAILED", str(exc)))
+            checks_8 = ("8_resolver_and_scorecard", "FAILED", str(exc))
+
+        row_id = ids[0] if ids else 1
+        for check_key, conn_obj, sqls in (
+            (
+                "4_app_update_blocked",
+                app_conn,
+                (
+                    f"UPDATE outlook_forecasts SET bias_label = 'UP' WHERE id = {row_id}",
+                    f"UPDATE outlook_outcomes SET realised_class = 'DOWN' WHERE forecast_id = {row_id}",
+                ),
+            ),
+            (
+                "5_app_delete_blocked",
+                app_conn,
+                (
+                    f"DELETE FROM outlook_forecasts WHERE id = {row_id}",
+                    f"DELETE FROM outlook_outcomes WHERE forecast_id = {row_id}",
+                ),
+            ),
+            (
+                "6_app_truncate_blocked",
+                app_conn,
+                ("TRUNCATE TABLE outlook_forecasts", "TRUNCATE TABLE outlook_outcomes"),
+            ),
+            (
+                "7_owner_truncate_blocked",
+                admin_conn,
+                ("TRUNCATE TABLE outlook_forecasts", "TRUNCATE TABLE outlook_outcomes"),
+            ),
+        ):
+            blocked: list[str] = []
+            failed_sql: str | None = None
+            for sql in sqls:
+                try:
+                    conn_obj.execute(sql)
+                    failed_sql = sql
+                    break
+                except psycopg.Error as exc:
+                    blocked.append(type(exc).__name__)
+            if failed_sql is not None:
+                checks.append((check_key, "FAILED", f"Succeeded unexpectedly: {failed_sql}"))
+            else:
+                checks.append(
+                    (check_key, "VERIFIED", f"Blocked both tables ({', '.join(blocked)})")
+                )
+
+        checks.append(checks_8)
         app_store.close()
 
     admin_conn.close()

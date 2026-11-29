@@ -595,6 +595,56 @@ class PostgresStore(MemoryStore):
             )
             self.instruments[(item.exchange, item.tradingsymbol)] = item
 
+    def get(self, exchange: str, tradingsymbol: str) -> InstrumentRow | None:
+        cached = super().get(exchange, tradingsymbol)
+        if cached is not None:
+            return cached
+        row = self.conn.execute(
+            """
+            SELECT id, exchange, tradingsymbol, name, instrument_token, instrument_type
+            FROM instruments
+            WHERE exchange = %s AND tradingsymbol = %s
+            """,
+            (exchange, tradingsymbol),
+        ).fetchone()
+        if row is None:
+            return None
+        item = InstrumentRow(
+            id=row["id"],
+            exchange=row["exchange"],
+            tradingsymbol=row["tradingsymbol"],
+            name=row["name"],
+            instrument_token=row["instrument_token"],
+            instrument_type=row["instrument_type"],
+        )
+        self.instruments[(item.exchange, item.tradingsymbol)] = item
+        return item
+
+    def get_by_id(self, instrument_id: int) -> InstrumentRow | None:
+        cached = super().get_by_id(instrument_id)
+        if cached is not None:
+            return cached
+        row = self.conn.execute(
+            """
+            SELECT id, exchange, tradingsymbol, name, instrument_token, instrument_type
+            FROM instruments
+            WHERE id = %s
+            """,
+            (instrument_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        item = InstrumentRow(
+            id=row["id"],
+            exchange=row["exchange"],
+            tradingsymbol=row["tradingsymbol"],
+            name=row["name"],
+            instrument_token=row["instrument_token"],
+            instrument_type=row["instrument_type"],
+        )
+        self.instruments[(item.exchange, item.tradingsymbol)] = item
+        return item
+
     def ensure_watchlist(self) -> Watchlist:
         row = self.conn.execute("SELECT id, name FROM watchlists ORDER BY id LIMIT 1").fetchone()
         if row is None:

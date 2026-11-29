@@ -386,18 +386,24 @@ def build_restricted_role_sql(role_name: str, role_password: str) -> tuple[str, 
     if not role_password or role_password == "change_me":
         raise ValueError("Restricted app role requires a non-default password")
     pw_lit = "'" + role_password.replace("'", "''") + "'"
-    role_attrs = f"NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT LOGIN PASSWORD {pw_lit}"
     return (
         f"""
         DO $$
         BEGIN
           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role_name}') THEN
-            CREATE ROLE {role_name} {role_attrs};
+            CREATE ROLE {role_name} NOINHERIT LOGIN PASSWORD {pw_lit};
           ELSE
-            ALTER ROLE {role_name} {role_attrs};
+            IF EXISTS (
+              SELECT 1 FROM pg_roles
+              WHERE rolname = '{role_name}' AND (rolsuper OR rolcreatedb OR rolcreaterole)
+            ) THEN
+              RAISE EXCEPTION 'Refusing privileged ledger role %', '{role_name}';
+            END IF;
+            ALTER ROLE {role_name} NOINHERIT LOGIN PASSWORD {pw_lit};
           END IF;
         END $$
         """,
+        f"GRANT USAGE ON SCHEMA public TO {role_name}",
         "REVOKE ALL ON outlook_forecasts, outlook_outcomes FROM PUBLIC",
         f"REVOKE ALL ON outlook_forecasts, outlook_outcomes FROM {role_name}",
         f"GRANT SELECT, INSERT ON TABLE outlook_forecasts, outlook_outcomes TO {role_name}",
