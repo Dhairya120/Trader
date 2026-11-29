@@ -464,7 +464,33 @@ export default function Dashboard() {
           {session?.label ?? "Session unavailable"}
         </span>
         <span className="num text-muted">{clock} IST</span>
+        {status?.session_state ? (
+          <span
+            className={`border px-1.5 py-0.5 text-[10px] ${
+              status.session_state === "ACTIVE"
+                ? "border-up text-up"
+                : status.session_state === "NOT_CONFIGURED"
+                  ? "border-amber-300 text-amber-300"
+                  : status.session_state === "ERROR"
+                    ? "border-down text-down"
+                    : "border-line text-muted"
+            }`}
+          >
+            {status.session_state}
+          </span>
+        ) : null}
         <span className="text-muted">{status?.message ?? "Checking data session"}</span>
+        {status?.budget && status.budget.daily_limit > 0 ? (
+          <span className="num border border-line px-1.5 py-0.5 text-[10px] text-muted">
+            Budget {status.budget.daily_used}/{status.budget.daily_limit} ({status.budget.pct_used}
+            %)
+          </span>
+        ) : null}
+        {status?.subscription_caps && status.subscription_caps.dropped_count > 0 ? (
+          <span className="border border-amber-300 px-1.5 py-0.5 text-[10px] text-amber-300">
+            Capped: {status.subscription_caps.dropped_count} dropped
+          </span>
+        ) : null}
         {status?.last_error ? (
           <span className="text-xs text-down">({status.last_error})</span>
         ) : null}
@@ -488,6 +514,13 @@ export default function Dashboard() {
           Analysis tool, not investment advice. No guarantee of profit.
         </span>
       </header>
+
+      {status?.session_state === "NOT_CONFIGURED" ? (
+        <div className="border-b border-amber-300 bg-panel px-4 py-2 text-xs text-amber-300">
+          Provider NOT_CONFIGURED: no market data API keys are set in .env. Live prices and
+          streaming are disabled.
+        </div>
+      ) : null}
 
       {session?.state === "UNKNOWN" ? (
         <div className="border-b border-down bg-panel px-4 py-2 text-xs text-down">
@@ -741,6 +774,9 @@ export default function Dashboard() {
                       ? `YES (${analysis.structure.volume_spike.ratio}x)`
                       : `No (${analysis.structure.volume_spike.ratio}x)`
                     : "insufficient data"}
+                  {analysis.structure.volume_spike.volume_freshness
+                    ? ` · vol ${analysis.structure.volume_spike.volume_freshness}`
+                    : ""}
                 </span>
                 <span className="border border-line px-2 py-0.5">
                   Volatility:{" "}
@@ -771,7 +807,12 @@ export default function Dashboard() {
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {Object.entries(analysis.indicators).map(([key, ind]) => (
                   <div key={key} className="border border-line bg-ink p-2">
-                    <div className="text-[11px] text-muted">{ind.name}</div>
+                    <div className="flex items-center justify-between gap-1 text-[11px] text-muted">
+                      <span>{ind.name}</span>
+                      {ind.volume_freshness ? (
+                        <span className="text-[10px] text-amber-300">vol {ind.volume_freshness}</span>
+                      ) : null}
+                    </div>
                     <div className="num text-sm">
                       {ind.status !== "ok"
                         ? "insufficient data"
@@ -819,7 +860,9 @@ export default function Dashboard() {
               <div className="grid grid-cols-2 gap-2">
                 <div className="border border-line bg-ink p-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-muted">Breadth (Subscribed)</span>
+                    <span className="text-muted">
+                      Breadth ({overview.breadth.universe_name ?? "Subscribed"})
+                    </span>
                     <FreshnessBadge
                       freshness={overview.breadth.status === "OK" ? "LIVE" : "UNAVAILABLE"}
                     />
@@ -829,6 +872,11 @@ export default function Dashboard() {
                       ? `Adv ${overview.breadth.advances} / Dec ${overview.breadth.declines} (A/D ${overview.breadth.ad_ratio})`
                       : overview.breadth.reason}
                   </div>
+                  {overview.breadth.refresh_age_seconds != null ? (
+                    <div className="num mt-1 text-[10px] text-muted">
+                      Updated {overview.breadth.refresh_age_seconds}s ago
+                    </div>
+                  ) : null}
                 </div>
                 <div className="border border-line bg-ink p-2">
                   <div className="flex items-center justify-between">

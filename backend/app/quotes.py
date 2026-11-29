@@ -168,7 +168,7 @@ def dashboard_rows(
             keys.append(key)
 
     by_key: dict[tuple[str, str], QuoteRecord] = store.load_quotes(keys)
-    if live_cache:
+    if live_cache and getattr(status, "session_state", None) != "NOT_CONFIGURED":
         for key, quote in live_cache.items():
             if key in keys:
                 by_key[key] = quote

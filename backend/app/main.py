@@ -47,8 +47,12 @@ from paper.blotter import (
 )
 from paper.journal import compute_journal_analytics
 from providers.base import InstrumentRecord, QuoteRecord, resolve_volatility_index_symbol
+from providers.budget import RequestBudgetManager, RequestPriority
+from providers.capabilities import resolve_provider_capability
+from providers.caps import CapAllocation, SymbolRequest, enforce_symbol_cap
 from providers.factory import build_provider
 from providers.kite.provider import KiteProvider, next_6am_ist
+from providers.poller import UniverseQuotePoller, load_breadth_universe
 from pydantic import BaseModel
 from reports.skeletons import build_closing_skeleton, build_pre_market_skeleton
 from risk.costs import load_cost_schedule
@@ -239,6 +243,7 @@ def create_app(
             app.state.llm_client = _safe_llm_client(settings)
         else:
             app.state.llm_client = llm_client
+        _init_provider_runtime(app)
         _bootstrap(app.state.store, app.state.provider)
         _start_provider_stream(app)
         task = asyncio.create_task(_poll(app))
@@ -265,10 +270,14 @@ def create_app(
     app.state.live_quotes = {}
     app.state.candle_builder = LiveCandleBuilder()
     app.state.llm_client = llm_client
+    app.state.breadth_universe = load_breadth_universe()
+    app.state.cap_allocation = None
     if store is not None:
         app.state.store = store
     if provider is not None:
         app.state.provider = provider
+    if store is not None and provider is not None:
+        _init_provider_runtime(app)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
@@ -292,13 +301,42 @@ def create_app(
     @app.get("/api/provider/status")
     def provider_status():
         current = app.state.provider.status()
+        cap, budget = _ensure_provider_runtime(app)
+        alloc: CapAllocation | None = getattr(app.state, "cap_allocation", None)
+        s_state = getattr(current, "session_state", "NOT_CONFIGURED")
         return {
             "provider": current.provider,
             "connected": current.connected,
+            "session_state": s_state,
             "message": current.message,
             "expires_at": current.expires_at.isoformat() if current.expires_at else None,
             "last_error": current.last_error,
-            "login_path": "/auth/kite/login" if current.provider == "kite" else None,
+            "login_path": (
+                "/auth/kite/login"
+                if current.provider == "kite" and s_state != "NOT_CONFIGURED"
+                else None
+            ),
+            "capabilities": cap.to_dict(),
+            "budget": budget.snapshot(),
+            "subscription_caps": alloc.summary() if alloc is not None else None,
+        }
+
+    @app.get("/api/provider/budget")
+    def provider_budget():
+        cap, budget = _ensure_provider_runtime(app)
+        alloc: CapAllocation | None = getattr(app.state, "cap_allocation", None)
+        return {
+            "budget": budget.snapshot(),
+            "capabilities": {
+                "provider_name": cap.provider_name,
+                "max_live_symbols": cap.max_live_symbols,
+                "batch_quote_size": cap.batch_quote_size,
+                "single_instrument_quote_only": cap.single_instrument_quote_only,
+                "stream_carries_volume": cap.stream_carries_volume,
+                "supplies_option_greeks": cap.supplies_option_greeks,
+                "supports_vix": cap.supports_vix,
+            },
+            "subscription_caps": alloc.summary() if alloc is not None else None,
         }
 
     @app.get("/api/session")
@@ -485,7 +523,14 @@ def create_app(
         sectors_ranked = compute_sector_performance(
             [row for row in cards if row["role"] == "sector"]
         )
-        breadth = compute_breadth_and_movers(watch)
+        breadth = compute_breadth_and_movers(
+            watch,
+            universe_name=app.state.breadth_universe.universe_name,
+            refreshed_at=app.state.poller.last_refreshed_at
+            if hasattr(app.state, "poller")
+            else None,
+            now=_now(app),
+        )
         news_rows = _enriched_news(app)
         return {
             "session": session_dict,
@@ -1547,29 +1592,86 @@ def _parse_ts(text: str | None) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=IST)
 
 
-def active_subscriptions(store: MemoryStore, provider=None) -> dict[int, tuple[str, str]]:
-    subs: dict[int, tuple[str, str]] = {}
+def _init_provider_runtime(app: FastAPI) -> None:
+    cap = resolve_provider_capability(app.state.provider)
+    app.state.provider_capability = cap
+    app.state.budget_manager = RequestBudgetManager(
+        cap,
+        store=app.state.store,
+        now_fn=lambda: _now(app),
+    )
+    app.state.poller = UniverseQuotePoller(cap, app.state.budget_manager)
+
+
+def _ensure_provider_runtime(app: FastAPI) -> tuple[object, RequestBudgetManager]:
+    cap = getattr(app.state, "provider_capability", None)
+    budget = getattr(app.state, "budget_manager", None)
+    if cap is None or budget is None:
+        _init_provider_runtime(app)
+        cap = app.state.provider_capability
+        budget = app.state.budget_manager
+    return cap, budget
+
+
+def active_subscription_plan(store: MemoryStore, provider=None) -> CapAllocation:
+    requests: list[SymbolRequest] = []
     for item in resolve(store.symbol_map()):
         if item.found and item.instrument_token is not None:
-            subs[item.instrument_token] = (item.exchange, item.tradingsymbol)
+            prio = (
+                RequestPriority.LIVE_CRITICAL
+                if item.role == "headline"
+                else RequestPriority.BREADTH_POLL
+            )
+            requests.append(
+                SymbolRequest(
+                    instrument_token=item.instrument_token,
+                    exchange=item.exchange,
+                    tradingsymbol=item.tradingsymbol,
+                    priority=prio,
+                    reason_tag=item.role,
+                )
+            )
     vix_key = resolve_volatility_index_symbol(provider)
     if vix_key is not None:
         vix_row = store.get(*vix_key)
         if vix_row is not None and vix_row.instrument_token is not None:
-            subs[vix_row.instrument_token] = (vix_row.exchange, vix_row.tradingsymbol)
+            requests.append(
+                SymbolRequest(
+                    instrument_token=vix_row.instrument_token,
+                    exchange=vix_row.exchange,
+                    tradingsymbol=vix_row.tradingsymbol,
+                    priority=RequestPriority.LIVE_CRITICAL,
+                    reason_tag="volatility_index",
+                )
+            )
     for watchlist in store.list_watchlists():
         for entry in watchlist.items:
             row = store.get(entry.exchange, entry.tradingsymbol)
             if row is not None and row.instrument_token is not None:
-                subs[row.instrument_token] = (row.exchange, row.tradingsymbol)
-    return subs
+                requests.append(
+                    SymbolRequest(
+                        instrument_token=row.instrument_token,
+                        exchange=row.exchange,
+                        tradingsymbol=row.tradingsymbol,
+                        priority=RequestPriority.WATCHLIST,
+                        reason_tag="watchlist",
+                    )
+                )
+    cap_desc = resolve_provider_capability(provider)
+    return enforce_symbol_cap(requests, cap_desc.max_live_symbols)
+
+
+def active_subscriptions(store: MemoryStore, provider=None) -> dict[int, tuple[str, str]]:
+    return active_subscription_plan(store, provider).admitted
 
 
 def _start_provider_stream(app: FastAPI) -> None:
     provider = app.state.provider
+    plan = active_subscription_plan(app.state.store, provider)
+    app.state.cap_allocation = plan
     if not provider.can_stream():
         return
-    subs = active_subscriptions(app.state.store, provider)
+    subs = plan.admitted
     if not subs:
         return
 

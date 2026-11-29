@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ingest.candles import Bar
+from ingest.candles import Bar, series_volume_freshness
 
 from indicators.ta import atr, valid_bars
 
@@ -222,11 +222,13 @@ def analyze_structure(bars: Sequence[Bar]) -> StructureReport:
 
 
 def _volume_spike(clean: Sequence[Bar]) -> dict:
+    vol_freshness = series_volume_freshness(clean)
     vols = [float(b.volume) for b in clean if b.volume is not None]
     if len(vols) < 21 or clean[-1].volume is None:
         return {
             "status": "insufficient data",
             "is_spike": False,
+            "volume_freshness": vol_freshness,
             "reason": "Volume unavailable or fewer than 21 volume bars",
         }
     avg20 = sum(vols[-21:-1]) / 20.0
@@ -238,6 +240,7 @@ def _volume_spike(clean: Sequence[Bar]) -> dict:
         "ratio": f"{ratio:.2f}",
         "current_volume": f"{cur:.0f}",
         "avg_20_volume": f"{avg20:.0f}",
+        "volume_freshness": vol_freshness,
     }
 
 

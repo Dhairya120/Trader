@@ -37,13 +37,39 @@ export type QuotePayload = {
   watchlist: Quote[];
 };
 
+export type ProviderSessionState =
+  | "NOT_CONFIGURED"
+  | "LOGGED_OUT"
+  | "ACTIVE"
+  | "EXPIRED"
+  | "ERROR";
+
+export type ProviderBudgetSnapshot = {
+  provider: string;
+  date_ist: string;
+  daily_used: number;
+  daily_limit: number;
+  daily_remaining: number;
+  pct_used: number;
+  backoff_seconds: number;
+  throttled_priorities: string[];
+};
+
 export type ProviderStatus = {
   provider: string;
   connected: boolean;
+  session_state?: ProviderSessionState;
   message: string;
   expires_at: string | null;
   last_error?: string | null;
   login_path: string | null;
+  budget?: ProviderBudgetSnapshot;
+  subscription_caps?: {
+    limit: number;
+    admitted_count: number;
+    dropped_count: number;
+    dropped: { exchange: string; tradingsymbol: string; priority: string; drop_reason: string }[];
+  } | null;
 };
 
 export type Health = {
@@ -111,6 +137,7 @@ export type IndicatorEntry = {
   d?: string | null;
   trend?: string | null;
   levels?: Record<string, string>;
+  volume_freshness?: string;
   reason?: string;
   required_bars?: number;
   available_bars?: number;
@@ -133,6 +160,7 @@ export type StructureReport = {
     status: string;
     is_spike: boolean;
     ratio?: string;
+    volume_freshness?: string;
     reason?: string;
   };
   volatility: {
@@ -160,6 +188,9 @@ export type BreadthSummary = {
   status: string;
   reason: string | null;
   universe_size: number;
+  universe_name?: string | null;
+  refreshed_at?: string | null;
+  refresh_age_seconds?: number | null;
   advances: number | null;
   declines: number | null;
   unchanged: number | null;

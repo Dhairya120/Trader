@@ -61,8 +61,32 @@ def _collapse(open_time: datetime, group: list[Bar]) -> Bar:
     present = [bar for bar in group if not bar.is_gap and bar.open is not None]
     has_gap = any(bar.is_gap for bar in group)
     if not present:
-        return Bar(open_time, None, None, None, None, None, True, True, group[0].source)
+        return Bar(
+            open_time,
+            None,
+            None,
+            None,
+            None,
+            None,
+            True,
+            True,
+            group[0].source,
+            "UNAVAILABLE",
+        )
     volumes = [bar.volume for bar in present if bar.volume is not None]
+    if not volumes:
+        vol_fresh = "UNAVAILABLE"
+    elif any(
+        (bar.volume_freshness or "LIVE") == "POLLED"
+        for bar in present
+        if bar.volume is not None
+    ):
+        vol_fresh = "POLLED"
+    else:
+        vol_fresh = next(
+            (bar.volume_freshness or "LIVE" for bar in present if bar.volume is not None),
+            "LIVE",
+        )
     return Bar(
         open_time=open_time,
         open=present[0].open,
@@ -73,4 +97,5 @@ def _collapse(open_time: datetime, group: list[Bar]) -> Bar:
         is_gap=False,
         has_gap=has_gap,
         source=present[0].source,
+        volume_freshness=vol_fresh,
     )

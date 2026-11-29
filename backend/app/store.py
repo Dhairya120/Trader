@@ -79,6 +79,8 @@ class MemoryStore:
         self.backtest_runs: list[dict] = []
         self._next_backtest_id = 1
         self.corporate_actions: dict[int, list[CorporateActionRecord]] = {}
+        self.budget_usage: dict[tuple[str, date], dict[str, int]] = {}
+        self.history_gaps: list[dict] = []
         self.ensure_watchlist()
 
     def upsert_instruments(self, records: list[InstrumentRecord]) -> None:
@@ -472,6 +474,54 @@ class MemoryStore:
 
     def list_corporate_actions(self, instrument_id: int) -> list[CorporateActionRecord]:
         return list(self.corporate_actions.get(instrument_id, []))
+
+    def load_budget_usage(self, provider: str, usage_date: date) -> dict[str, int]:
+        bucket = dict(self.budget_usage.get((provider, usage_date), {}))
+        bucket["TOTAL"] = sum(v for k, v in bucket.items() if k != "TOTAL")
+        return bucket
+
+    def increment_budget_usage(
+        self,
+        provider: str,
+        usage_date: date,
+        priority: str,
+        units: int = 1,
+    ) -> None:
+        key = (provider, usage_date)
+        bucket = self.budget_usage.setdefault(key, {})
+        bucket[priority] = bucket.get(priority, 0) + units
+
+    def save_history_gaps(self, gaps) -> None:
+        seen = {
+            (g["instrument_id"], g["timeframe"], g["gap_start"]): idx
+            for idx, g in enumerate(self.history_gaps)
+        }
+        for g in gaps:
+            rec = {
+                "instrument_id": g.instrument_id,
+                "timeframe": g.timeframe,
+                "gap_start": g.gap_start,
+                "gap_end": g.gap_end,
+                "reason": g.reason,
+            }
+            key = (g.instrument_id, g.timeframe, g.gap_start)
+            if key in seen:
+                self.history_gaps[seen[key]] = rec
+            else:
+                seen[key] = len(self.history_gaps)
+                self.history_gaps.append(rec)
+
+    def list_history_gaps(
+        self,
+        instrument_id: int | None = None,
+        timeframe: str | None = None,
+    ) -> list[dict]:
+        rows = list(self.history_gaps)
+        if instrument_id is not None:
+            rows = [r for r in rows if r["instrument_id"] == instrument_id]
+        if timeframe is not None:
+            rows = [r for r in rows if r["timeframe"] == timeframe]
+        return rows
 
     def append_outlook_forecasts(self, entries) -> list[int]:
         del entries
@@ -922,6 +972,7 @@ class PostgresStore(MemoryStore):
                 bar.has_gap,
                 bar.source,
                 reconciled_at,
+                bar.volume_freshness or ("UNAVAILABLE" if bar.volume is None else "LIVE"),
             )
             for bar in bars
         ]
@@ -930,9 +981,9 @@ class PostgresStore(MemoryStore):
                 """
                 INSERT INTO candles (
                   instrument_id, timeframe, open_time, open, high, low, close,
-                  volume, is_gap, has_gap, source, reconciled_at
+                  volume, is_gap, has_gap, source, reconciled_at, volume_freshness
                 )
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (instrument_id, timeframe, open_time) DO UPDATE SET
                   open = EXCLUDED.open,
                   high = EXCLUDED.high,
@@ -942,7 +993,8 @@ class PostgresStore(MemoryStore):
                   is_gap = EXCLUDED.is_gap,
                   has_gap = EXCLUDED.has_gap,
                   source = EXCLUDED.source,
-                  reconciled_at = COALESCE(EXCLUDED.reconciled_at, candles.reconciled_at)
+                  reconciled_at = COALESCE(EXCLUDED.reconciled_at, candles.reconciled_at),
+                  volume_freshness = EXCLUDED.volume_freshness
                 """,
                 params,
             )
@@ -964,7 +1016,8 @@ class PostgresStore(MemoryStore):
             clauses.append("open_time <= %s")
             params.append(end)
         sql = (
-            "SELECT open_time, open, high, low, close, volume, is_gap, has_gap, source "
+            "SELECT open_time, open, high, low, close, volume, is_gap, has_gap, source, "
+            "volume_freshness "
             f"FROM candles WHERE {' AND '.join(clauses)} ORDER BY open_time ASC"
         )
         rows = self.conn.execute(sql, tuple(params)).fetchall()
@@ -979,6 +1032,7 @@ class PostgresStore(MemoryStore):
                 is_gap=row["is_gap"],
                 has_gap=row["has_gap"],
                 source=row["source"],
+                volume_freshness=row.get("volume_freshness"),
             )
             for row in rows
         ]
@@ -1470,3 +1524,77 @@ class PostgresStore(MemoryStore):
 
     def list_resolved_outlook_pairs(self, **kwargs):
         return list_resolved_pairs(self, **kwargs)
+
+    def load_budget_usage(self, provider: str, usage_date: date) -> dict[str, int]:
+        rows = self.conn.execute(
+            """
+            SELECT priority, count FROM provider_budget_usage
+            WHERE provider = %s AND usage_date = %s
+            """,
+            (provider, usage_date),
+        ).fetchall()
+        out = {str(r["priority"]): int(r["count"]) for r in rows}
+        out["TOTAL"] = sum(out.values())
+        return out
+
+    def increment_budget_usage(
+        self,
+        provider: str,
+        usage_date: date,
+        priority: str,
+        units: int = 1,
+    ) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO provider_budget_usage (provider, usage_date, priority, count, updated_at)
+            VALUES (%s, %s, %s, %s, now())
+            ON CONFLICT (provider, usage_date, priority) DO UPDATE SET
+              count = provider_budget_usage.count + EXCLUDED.count,
+              updated_at = now()
+            """,
+            (provider, usage_date, priority, units),
+        )
+        super().increment_budget_usage(provider, usage_date, priority, units)
+
+    def save_history_gaps(self, gaps) -> None:
+        if not gaps:
+            return
+        with self.conn.cursor() as cur:
+            cur.executemany(
+                """
+                INSERT INTO history_gaps (instrument_id, timeframe, gap_start, gap_end, reason)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (instrument_id, timeframe, gap_start) DO UPDATE SET
+                  gap_end = EXCLUDED.gap_end,
+                  reason = EXCLUDED.reason,
+                  recorded_at = now()
+                """,
+                [
+                    (g.instrument_id, g.timeframe, g.gap_start, g.gap_end, g.reason)
+                    for g in gaps
+                ],
+            )
+        super().save_history_gaps(gaps)
+
+    def list_history_gaps(
+        self,
+        instrument_id: int | None = None,
+        timeframe: str | None = None,
+    ) -> list[dict]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if instrument_id is not None:
+            clauses.append("instrument_id = %s")
+            params.append(instrument_id)
+        if timeframe is not None:
+            clauses.append("timeframe = %s")
+            params.append(timeframe)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.conn.execute(
+            f"""
+            SELECT instrument_id, timeframe, gap_start, gap_end, reason
+            FROM history_gaps {where} ORDER BY gap_start ASC
+            """,
+            tuple(params),
+        ).fetchall()
+        return [dict(r) for r in rows]

@@ -16,6 +16,8 @@ from providers.base import (
     QuoteCallback,
     QuoteRecord,
 )
+from providers.capabilities import ProviderCapabilityDescriptor, get_capability_descriptor
+from providers.session_state import ProviderSessionState
 
 # Round anchors so a glance cannot confuse them with a broker terminal.
 _BASES: dict[str, Decimal] = {
@@ -44,12 +46,16 @@ class SimulatedProvider:
     def __init__(self) -> None:
         self._subscriptions: dict[int, tuple[str, str]] = {}
 
+    def capabilities(self) -> ProviderCapabilityDescriptor:
+        return get_capability_descriptor("simulated")
+
     def status(self) -> ProviderStatus:
         return ProviderStatus(
             provider=self.name,
             connected=True,
             message="SIMULATED data. Not exchange prices.",
             expires_at=None,
+            session_state=ProviderSessionState.ACTIVE.value,
         )
 
     def instruments(self) -> list[InstrumentRecord]:

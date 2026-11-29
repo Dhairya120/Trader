@@ -6,7 +6,10 @@ constituent universe has real quotes, they return UNAVAILABLE rather than guesse
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
+
+from market.session import IST
 
 
 def compute_sector_performance(sector_rows: list[dict]) -> list[dict]:
@@ -39,7 +42,16 @@ def compute_breadth_and_movers(
     equity_rows: list[dict],
     *,
     min_universe: int = 2,
+    universe_name: str | None = None,
+    refreshed_at: datetime | None = None,
+    now: datetime | None = None,
 ) -> dict:
+    refreshed_iso = refreshed_at.astimezone(IST).isoformat() if refreshed_at is not None else None
+    age_seconds: int | None = None
+    if refreshed_at is not None:
+        cur = (now or datetime.now(IST)).astimezone(IST)
+        age_seconds = max(0, int((cur - refreshed_at.astimezone(IST)).total_seconds()))
+
     priced = [
         row
         for row in equity_rows
@@ -53,6 +65,9 @@ def compute_breadth_and_movers(
                 "(add at least 2 equities to the watchlist or sync a constituent list)"
             ),
             "universe_size": len(priced),
+            "universe_name": universe_name,
+            "refreshed_at": refreshed_iso,
+            "refresh_age_seconds": age_seconds,
             "advances": None,
             "declines": None,
             "unchanged": None,
@@ -80,6 +95,9 @@ def compute_breadth_and_movers(
         "status": "OK",
         "reason": None,
         "universe_size": len(priced),
+        "universe_name": universe_name,
+        "refreshed_at": refreshed_iso,
+        "refresh_age_seconds": age_seconds,
         "advances": advances,
         "declines": declines,
         "unchanged": unchanged,

@@ -8,6 +8,8 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
+from providers.session_state import ProviderSessionState
+
 
 @dataclass(frozen=True)
 class ProviderStatus:
@@ -16,6 +18,7 @@ class ProviderStatus:
     message: str
     expires_at: datetime | None = None
     last_error: str | None = None
+    session_state: str = ProviderSessionState.NOT_CONFIGURED.value
 
 
 @dataclass(frozen=True)

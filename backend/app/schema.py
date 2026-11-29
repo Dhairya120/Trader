@@ -90,7 +90,29 @@ TABLES: tuple[str, ...] = (
       adjustment_basis text NOT NULL DEFAULT 'unknown'
         CHECK (adjustment_basis IN ('unknown', 'raw', 'adjusted')),
       reconciled_at timestamptz,
+      volume_freshness text NOT NULL DEFAULT 'LIVE',
       PRIMARY KEY (instrument_id, timeframe, open_time)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS provider_budget_usage (
+      provider text NOT NULL,
+      usage_date date NOT NULL,
+      priority text NOT NULL,
+      count integer NOT NULL DEFAULT 0,
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (provider, usage_date, priority)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS history_gaps (
+      instrument_id bigint NOT NULL REFERENCES instruments (id),
+      timeframe text NOT NULL,
+      gap_start timestamptz NOT NULL,
+      gap_end timestamptz NOT NULL,
+      reason text NOT NULL,
+      recorded_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (instrument_id, timeframe, gap_start)
     )
     """,
     """
@@ -442,6 +464,9 @@ def migrate(conn) -> bool:
     for statement in OUTLOOK_APPEND_ONLY_SQL:
         conn.execute(statement)
     conn.execute("ALTER TABLE trade_setups ADD COLUMN IF NOT EXISTS confidence_note text")
+    conn.execute(
+        "ALTER TABLE candles ADD COLUMN IF NOT EXISTS volume_freshness text NOT NULL DEFAULT 'LIVE'"
+    )
     _indexes(conn)
     if has_timescale:
         _hypertable(conn, "ticks", "received_at", "1 day")

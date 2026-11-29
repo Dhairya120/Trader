@@ -1,0 +1,94 @@
+# Provider capability descriptors & documented rate/history limits.
+# Static configuration only — adding a live vendor reads these descriptors cleanly.
+
+providers:
+  unconfigured:
+    max_live_symbols: 0
+    rate_limits:
+      per_second: 0
+      per_minute: 0
+      per_day: 0
+    batch_quote_size: 0
+    single_instrument_quote_only: true
+    stream_carries_volume: false
+    supplies_option_greeks: false
+    supports_vix: false
+    vix_exchange: null
+    vix_symbol: null
+    token_lifetime_hours: null
+    token_reset_rule: none
+    history_limits: {}
+    notes: "No market data credentials configured; live prices and history are disabled."
+
+  simulated:
+    max_live_symbols: 100
+    rate_limits:
+      per_second: 50
+      per_minute: 1000
+      per_day: 50000
+    batch_quote_size: 100
+    single_instrument_quote_only: false
+    stream_carries_volume: true
+    supplies_option_greeks: false
+    supports_vix: false
+    vix_exchange: null
+    vix_symbol: null
+    token_lifetime_hours: null
+    token_reset_rule: none
+    history_limits:
+      1m: { canonical_interval: "minute", max_days_per_request: 30, max_total_days: 90, includes_volume: true }
+      5m: { canonical_interval: "5minute", max_days_per_request: 60, max_total_days: 180, includes_volume: true }
+      15m: { canonical_interval: "15minute", max_days_per_request: 90, max_total_days: 365, includes_volume: true }
+      1h: { canonical_interval: "60minute", max_days_per_request: 180, max_total_days: 365, includes_volume: true }
+      1d: { canonical_interval: "day", max_days_per_request: 1095, max_total_days: null, includes_volume: true }
+    notes: "Development-only random walk; watermarked SIMULATED."
+
+  kite:
+    max_live_symbols: 3000
+    rate_limits:
+      per_second: 3
+      per_minute: 120
+      per_day: 10000
+    batch_quote_size: 500
+    single_instrument_quote_only: false
+    stream_carries_volume: true
+    supplies_option_greeks: false
+    supports_vix: true
+    vix_exchange: NSE
+    vix_symbol: "INDIA VIX"
+    token_lifetime_hours: 24.0
+    token_reset_rule: next_0600_ist
+    history_limits:
+      1m: { canonical_interval: "minute", max_days_per_request: 55, max_total_days: 180, includes_volume: true }
+      3m: { canonical_interval: "3minute", max_days_per_request: 90, max_total_days: 180, includes_volume: true }
+      5m: { canonical_interval: "5minute", max_days_per_request: 90, max_total_days: 365, includes_volume: true }
+      10m: { canonical_interval: "10minute", max_days_per_request: 90, max_total_days: 365, includes_volume: true }
+      15m: { canonical_interval: "15minute", max_days_per_request: 170, max_total_days: 730, includes_volume: true }
+      30m: { canonical_interval: "30minute", max_days_per_request: 170, max_total_days: 730, includes_volume: true }
+      1h: { canonical_interval: "60minute", max_days_per_request: 350, max_total_days: 1095, includes_volume: true }
+      1d: { canonical_interval: "day", max_days_per_request: 1800, max_total_days: null, includes_volume: true }
+    notes: "Zerodha Kite Connect capability spec."
+
+  groww_reference:
+    max_live_symbols: 1000
+    rate_limits:
+      per_second: 5
+      per_minute: 200
+      per_day: 20000
+    batch_quote_size: 50
+    single_instrument_quote_only: true
+    stream_carries_volume: false
+    supplies_option_greeks: true
+    supports_vix: true
+    vix_exchange: NSE
+    vix_symbol: "INDIAVIX"
+    token_lifetime_hours: 24.0
+    token_reset_rule: daily_expiry
+    history_limits:
+      1m: { canonical_interval: "1m", max_days_per_request: 7, max_total_days: 90, includes_volume: true }
+      5m: { canonical_interval: "5m", max_days_per_request: 15, max_total_days: 90, includes_volume: true }
+      10m: { canonical_interval: "10m", max_days_per_request: 30, max_total_days: 90, includes_volume: true }
+      1h: { canonical_interval: "60m", max_days_per_request: 90, max_total_days: 90, includes_volume: true }
+      4h: { canonical_interval: "240m", max_days_per_request: 90, max_total_days: 90, includes_volume: true }
+      1d: { canonical_interval: "1d", max_days_per_request: 1095, max_total_days: null, includes_volume: true }
+    notes: "Reference descriptor from Groww Nov 2026 docs (stream price+ts only; get_quote single-instrument OHLC+vol+depth+OI; get_ltp/get_ohlc 50/call no vol; 3y daily chunk vs 3m intraday history)."

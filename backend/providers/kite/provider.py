@@ -18,6 +18,8 @@ from providers.base import (
     QuoteCallback,
     QuoteRecord,
 )
+from providers.capabilities import ProviderCapabilityDescriptor, get_capability_descriptor
+from providers.session_state import ProviderSessionState, evaluate_provider_session_state
 
 log = logging.getLogger(__name__)
 
@@ -81,22 +83,51 @@ class KiteProvider:
         self._subscriptions: dict[int, tuple[str, str]] = {}
         self._on_quotes: QuoteCallback | None = None
 
-    def status(self) -> ProviderStatus:
-        now = datetime.now(IST)
+    def capabilities(self) -> ProviderCapabilityDescriptor:
         if not self.api_key or not self.api_secret:
+            return get_capability_descriptor("unconfigured")
+        return get_capability_descriptor("kite")
+
+    def status(self, now: datetime | None = None) -> ProviderStatus:
+        cur = (now or datetime.now(IST)).astimezone(IST)
+        state = evaluate_provider_session_state(
+            has_credentials=bool(self.api_key and self.api_secret),
+            has_token=bool(self.access_token),
+            expires_at=self.expires_at,
+            last_error=self.last_error,
+            now=cur,
+            requires_login=True,
+        )
+        if state == ProviderSessionState.NOT_CONFIGURED:
             return ProviderStatus(
                 self.name,
                 False,
-                "Kite API key is not configured. Add it to .env, then log in.",
+                "Provider API keys not configured. Add credentials to .env, then log in.",
                 last_error=self.last_error,
+                session_state=state.value,
             )
-        if not self.access_token or self.expires_at is None or now >= self.expires_at:
+        if state == ProviderSessionState.ERROR:
             return ProviderStatus(
                 self.name,
                 False,
-                "session expired — log in",
+                self.last_error or "Provider session error — re-authenticate or check credentials.",
                 self.expires_at,
                 last_error=self.last_error,
+                session_state=state.value,
+            )
+        if state in {ProviderSessionState.LOGGED_OUT, ProviderSessionState.EXPIRED}:
+            msg = (
+                "logged out — log in to start session"
+                if state == ProviderSessionState.LOGGED_OUT
+                else "session expired — log in"
+            )
+            return ProviderStatus(
+                self.name,
+                False,
+                msg,
+                self.expires_at,
+                last_error=self.last_error,
+                session_state=state.value,
             )
         return ProviderStatus(
             self.name,
@@ -104,6 +135,7 @@ class KiteProvider:
             "Kite session active",
             self.expires_at,
             last_error=self.last_error,
+            session_state=state.value,
         )
 
     def login_url(self) -> str:

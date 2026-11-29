@@ -9,7 +9,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from indicators.structure import analyze_structure
 from indicators.ta import atr, ema, rsi, session_vwap, valid_bars
-from ingest.candles import Bar
+from ingest.candles import Bar, series_volume_freshness
 from market.session import IST
 from risk.costs import CostSchedule
 from risk.lockout import DailyRiskState, evaluate_lockout
@@ -215,6 +215,10 @@ def evaluate_setup(
     entry_low = _q(entry - band)
     entry_high = _q(entry + band)
     hold = holding_period or ("Intraday close <= 15:20 IST" if style == "intraday" else "2-3 days")
+    vol_freshness = series_volume_freshness(clean)
+    reasons_out = list(reasons)
+    if setup_type in {"volume_breakout", "vwap_breakout"}:
+        reasons_out.append(f"Volume source freshness: {vol_freshness}")
     return SetupEvaluation(
         exchange=exchange,
         tradingsymbol=tradingsymbol,
@@ -234,7 +238,7 @@ def evaluate_setup(
         max_loss_inr=sized.max_loss_inr,
         holding_period=hold,
         confidence_note=sample_note,
-        supporting_indicators=reasons,
+        supporting_indicators=reasons_out,
         invalidation=invalidation,
         gap_risk=gap_risk,
         facts={
@@ -246,6 +250,7 @@ def evaluate_setup(
             "quantity": sized.quantity,
             "max_loss_inr": str(sized.max_loss_inr),
             "gap_risk": gap_risk,
+            "volume_freshness": vol_freshness,
         },
         data_freshness=freshness,
         analysis_at=stamp,

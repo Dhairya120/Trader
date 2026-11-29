@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from ingest.candles import Bar
+from ingest.candles import Bar, series_volume_freshness
 from market.session import IST
 
 
@@ -453,6 +453,7 @@ def compute_indicators(
         }
 
     vwap_series = session_vwap(clean)
+    vwap_freshness = series_volume_freshness(clean)
     last_vwap = vwap_series[-1] if vwap_series else None
     if last_vwap is None:
         out["vwap"] = {
@@ -460,6 +461,7 @@ def compute_indicators(
             "status": "insufficient data",
             "reason": "Volume unavailable or no session bars",
             "value": None,
+            "volume_freshness": vwap_freshness,
             "available_bars": n,
             "as_of": as_of,
         }
@@ -468,6 +470,7 @@ def compute_indicators(
             "name": "Session VWAP",
             "status": "ok",
             "value": _fmt(last_vwap),
+            "volume_freshness": vwap_freshness,
             "available_bars": n,
             "as_of": as_of,
         }
