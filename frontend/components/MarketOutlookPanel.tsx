@@ -8,6 +8,7 @@ import {
   type OutlookContextResponse,
   type OutlookDiagnosticsResponse,
   type OutlookExplainResponse,
+  type SchedulerJobsDiagnosticsResponse,
 } from "../lib/types";
 
 const INSTRUMENTS: { exchange: string; symbol: string; label: string }[] = [
@@ -28,6 +29,7 @@ export default function MarketOutlookPanel() {
   const [data, setData] = useState<OutlookContextResponse | null>(null);
   const [diag, setDiag] = useState<OutlookDiagnosticsResponse | null>(null);
   const [llmDiag, setLlmDiag] = useState<LlmDiagnosticsResponse | null>(null);
+  const [jobDiag, setJobDiag] = useState<SchedulerJobsDiagnosticsResponse | null>(null);
   const [explainRes, setExplainRes] = useState<OutlookExplainResponse | null>(null);
   const [explainLoading, setExplainLoading] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
@@ -64,14 +66,18 @@ export default function MarketOutlookPanel() {
         tradingsymbol: activeInst.symbol,
         horizon,
       });
-      const [res, llmRes] = await Promise.all([
+      const [res, llmRes, jobsRes] = await Promise.all([
         fetchJson<OutlookDiagnosticsResponse>(
           `${API_URL}/api/outlook/diagnostics?${qs.toString()}`,
         ),
         fetchJson<LlmDiagnosticsResponse>(`${API_URL}/api/diagnostics/llm`).catch(() => null),
+        fetchJson<SchedulerJobsDiagnosticsResponse>(`${API_URL}/api/diagnostics/jobs`).catch(
+          () => null,
+        ),
       ]);
       setDiag(res);
       setLlmDiag(llmRes);
+      setJobDiag(jobsRes);
     } catch {
       setDiag(null);
     }
@@ -512,6 +518,60 @@ export default function MarketOutlookPanel() {
                   )}
                   <div className="mt-1 text-[10px] text-muted">
                     Audit entries logged: {llmDiag.recent_audit_logs.length}
+                  </div>
+                </div>
+              ) : null}
+              {jobDiag ? (
+                <div className="border border-line p-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-muted">Worker Scheduler & Job Status (IST)</span>
+                    <span
+                      className={
+                        jobDiag.unknown_calendar_guard_active
+                          ? "text-down"
+                          : jobDiag.holiday_guard_active
+                            ? "text-amber-300"
+                            : "text-up"
+                      }
+                    >
+                      {jobDiag.session_state}
+                      {jobDiag.unknown_calendar_guard_active
+                        ? " · UNKNOWN CALENDAR GUARD (NO LIVE JOBS)"
+                        : jobDiag.holiday_guard_active
+                          ? " · HOLIDAY GUARD ACTIVE"
+                          : ""}
+                    </span>
+                  </div>
+                  <div className="mt-1 grid gap-1 sm:grid-cols-2 md:grid-cols-3">
+                    {jobDiag.job_statuses.map((job) => (
+                      <div
+                        key={job.job_name}
+                        className="border border-line bg-panel px-2 py-1 text-[10px]"
+                      >
+                        <div className="flex items-center justify-between">
+                          <strong>{job.job_name}</strong>
+                          <span
+                            className={
+                              job.status === "SUCCESS"
+                                ? "text-up"
+                                : job.status === "FAILED"
+                                  ? "text-down"
+                                  : "text-amber-300"
+                            }
+                          >
+                            {job.status}
+                          </span>
+                        </div>
+                        <div className="text-muted">
+                          {job.run_key ?? "No run yet"}
+                        </div>
+                        {job.error_message ? (
+                          <div className="truncate text-down" title={job.error_message}>
+                            {job.error_message}
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
                   </div>
                 </div>
               ) : null}

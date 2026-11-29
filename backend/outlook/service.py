@@ -658,6 +658,7 @@ def run_worker_outlook_cycle(
     is_trading_day = session_snap.state not in {
         SessionState.CLOSED_WEEKEND,
         SessionState.CLOSED_HOLIDAY,
+        SessionState.UNKNOWN,
     }
     hhmm = ist.time()
 

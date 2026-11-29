@@ -64,7 +64,9 @@ export default function Dashboard() {
   const [chartError, setChartError] = useState("");
   const [analysis, setAnalysis] = useState<AnalysisPayload | null>(null);
   const [overview, setOverview] = useState<MarketOverview | null>(null);
-  const [reportTab, setReportTab] = useState<"pre_market" | "closing">("pre_market");
+  const [reportTab, setReportTab] = useState<"pre_market" | "closing" | "next_day_prep">(
+    "pre_market",
+  );
   const [news, setNews] = useState<NewsPayload | null>(null);
   const [newsLoading, setNewsLoading] = useState(false);
   const [aiResult, setAiResult] = useState<AiSummaryResponse | null>(null);
@@ -843,14 +845,18 @@ export default function Dashboard() {
               Market Breadth, Flows & Reports
             </strong>
             <div className="flex gap-1 text-xs">
-              {(["pre_market", "closing"] as const).map((tab) => (
+              {(["pre_market", "closing", "next_day_prep"] as const).map((tab) => (
                 <button
                   key={tab}
                   type="button"
                   onClick={() => setReportTab(tab)}
                   className={`px-2 py-0.5 ${reportTab === tab ? "bg-ink text-white" : "text-muted"}`}
                 >
-                  {tab === "pre_market" ? "Pre-market" : "Closing"}
+                  {tab === "pre_market"
+                    ? "Pre-market"
+                    : tab === "closing"
+                      ? "Closing"
+                      : "Next-day"}
                 </button>
               ))}
             </div>
@@ -892,7 +898,10 @@ export default function Dashboard() {
               {activeReport ? (
                 <div className="border border-line bg-ink p-2">
                   <div className="flex items-center justify-between">
-                    <strong>{activeReport.title}</strong>
+                    <strong>
+                      {activeReport.title}
+                      {activeReport.persisted ? " · Saved" : ""}
+                    </strong>
                     <span className="text-muted">{activeReport.session_state}</span>
                   </div>
                   <p className="mt-1 text-muted">
@@ -901,6 +910,13 @@ export default function Dashboard() {
                       ? `${activeReport.sector_leaders.top.label} (${activeReport.sector_leaders.top.change_pct ?? "—"}%)`
                       : "—"}
                   </p>
+                  {activeReport.checklist?.length ? (
+                    <ul className="mt-1 list-inside list-disc text-[11px] text-muted">
+                      {activeReport.checklist.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
               ) : null}
             </div>

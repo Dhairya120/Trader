@@ -428,6 +428,39 @@ TABLES: tuple[str, ...] = (
       latency_ms double precision
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS scheduler_job_runs (
+      job_name text NOT NULL,
+      run_key text NOT NULL,
+      session_state text NOT NULL,
+      status text NOT NULL CHECK (
+        status IN (
+          'SUCCESS',
+          'FAILED',
+          'SKIPPED_HOLIDAY',
+          'SKIPPED_UNKNOWN_CALENDAR',
+          'SKIPPED_BUDGET'
+        )
+      ),
+      started_at timestamptz NOT NULL,
+      finished_at timestamptz NOT NULL,
+      summary_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      error_message text,
+      PRIMARY KEY (job_name, run_key)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS market_reports (
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      report_date date NOT NULL,
+      kind text NOT NULL CHECK (kind IN ('pre_market', 'closing', 'next_day_prep')),
+      title text NOT NULL,
+      generated_at timestamptz NOT NULL,
+      session_state text NOT NULL,
+      payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+      UNIQUE (report_date, kind)
+    )
+    """,
 )
 
 OUTLOOK_APPEND_ONLY_SQL: tuple[str, ...] = (

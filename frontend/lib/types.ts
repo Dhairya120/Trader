@@ -221,6 +221,9 @@ export type ReportSkeleton = {
   breadth_summary: string;
   fii_dii: string;
   global_cues: string;
+  persisted?: boolean;
+  pending_outcomes_count?: number;
+  checklist?: string[];
   sector_leaders: {
     top: { label: string; change_pct: string | null } | null;
     bottom: { label: string; change_pct: string | null } | null;
@@ -242,6 +245,7 @@ export type MarketOverview = {
   reports: {
     pre_market: ReportSkeleton;
     closing: ReportSkeleton;
+    next_day_prep?: ReportSkeleton;
   };
 };
 
@@ -669,6 +673,34 @@ export type LlmDiagnosticsResponse = {
     completion_tokens: number | null;
     total_tokens: number | null;
     latency_ms: number | null;
+  }[];
+};
+
+export type SchedulerJobsDiagnosticsResponse = {
+  timestamp_ist: string;
+  session_state: string;
+  session_label: string;
+  unknown_calendar_guard_active: boolean;
+  holiday_guard_active: boolean;
+  calendar_source: string;
+  job_statuses: {
+    job_name: string;
+    status: string;
+    run_key: string | null;
+    session_state: string | null;
+    finished_at: string | null;
+    error_message: string | null;
+    summary_json: Record<string, unknown>;
+  }[];
+  recent_runs: {
+    job_name: string;
+    run_key: string;
+    session_state: string;
+    status: string;
+    started_at: string;
+    finished_at: string;
+    summary_json: Record<string, unknown>;
+    error_message: string | null;
   }[];
 };
 

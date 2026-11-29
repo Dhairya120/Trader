@@ -86,6 +86,8 @@ class MemoryStore:
         self.llm_budget_usage: dict[tuple[str, date], dict[str, int]] = {}
         self.llm_audit_logs: list[dict] = []
         self._next_llm_audit_id = 1
+        self.scheduler_job_runs: dict[tuple[str, str], dict] = {}
+        self.market_reports: dict[tuple[date, str], dict] = {}
         self.ensure_watchlist()
 
     def upsert_instruments(self, records: list[InstrumentRecord]) -> None:
@@ -671,6 +673,68 @@ class MemoryStore:
 
     def list_llm_audit_logs(self, limit: int = 50) -> list[dict]:
         return [dict(r) for r in self.llm_audit_logs[:limit]]
+
+    def get_scheduler_job_run(self, job_name: str, run_key: str) -> dict | None:
+        row = self.scheduler_job_runs.get((job_name, run_key))
+        return dict(row) if row is not None else None
+
+    def save_scheduler_job_run(self, entry: dict) -> None:
+        key = (str(entry["job_name"]), str(entry["run_key"]))
+        self.scheduler_job_runs[key] = dict(entry)
+
+    def list_scheduler_job_runs(self, limit: int = 50) -> list[dict]:
+        rows = sorted(
+            self.scheduler_job_runs.values(),
+            key=lambda r: str(r.get("finished_at") or ""),
+            reverse=True,
+        )
+        return [dict(r) for r in rows[:limit]]
+
+    def save_market_report(
+        self,
+        *,
+        report_date: date,
+        kind: str,
+        title: str,
+        generated_at: datetime,
+        session_state: str,
+        payload: dict,
+    ) -> None:
+        self.market_reports[(report_date, kind)] = {
+            "report_date": report_date.isoformat(),
+            "kind": kind,
+            "title": title,
+            "generated_at": generated_at.isoformat(),
+            "session_state": session_state,
+            "payload": dict(payload),
+        }
+
+    def load_market_report(
+        self,
+        *,
+        kind: str,
+        report_date: date | None = None,
+    ) -> dict | None:
+        if report_date is not None:
+            hit = self.market_reports.get((report_date, kind))
+            return dict(hit) if hit is not None else None
+        matches = [
+            row
+            for (_d, k), row in self.market_reports.items()
+            if k == kind
+        ]
+        if not matches:
+            return None
+        matches.sort(key=lambda r: str(r.get("generated_at") or ""), reverse=True)
+        return dict(matches[0])
+
+    def list_market_reports(self, limit: int = 20) -> list[dict]:
+        rows = sorted(
+            self.market_reports.values(),
+            key=lambda r: str(r.get("generated_at") or ""),
+            reverse=True,
+        )
+        return [dict(r) for r in rows[:limit]]
 
 
 class PostgresStore(MemoryStore):
@@ -2015,5 +2079,165 @@ class PostgresStore(MemoryStore):
             item = dict(row)
             if item.get("created_at") is not None:
                 item["created_at"] = item["created_at"].isoformat()
+            out.append(item)
+        return out
+
+    def get_scheduler_job_run(self, job_name: str, run_key: str) -> dict | None:
+        row = self.conn.execute(
+            """
+            SELECT job_name, run_key, session_state, status,
+                   started_at, finished_at, summary_json, error_message
+            FROM scheduler_job_runs
+            WHERE job_name = %s AND run_key = %s
+            """,
+            (job_name, run_key),
+        ).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["started_at"] = out["started_at"].isoformat()
+        out["finished_at"] = out["finished_at"].isoformat()
+        return out
+
+    def save_scheduler_job_run(self, entry: dict) -> None:
+        import json
+
+        self.conn.execute(
+            """
+            INSERT INTO scheduler_job_runs (
+              job_name, run_key, session_state, status,
+              started_at, finished_at, summary_json, error_message
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+            ON CONFLICT (job_name, run_key) DO UPDATE SET
+              session_state = EXCLUDED.session_state,
+              status = EXCLUDED.status,
+              started_at = EXCLUDED.started_at,
+              finished_at = EXCLUDED.finished_at,
+              summary_json = EXCLUDED.summary_json,
+              error_message = EXCLUDED.error_message
+            """,
+            (
+                entry["job_name"],
+                entry["run_key"],
+                entry["session_state"],
+                entry["status"],
+                entry["started_at"],
+                entry["finished_at"],
+                json.dumps(entry.get("summary_json") or {}),
+                entry.get("error_message"),
+            ),
+        )
+        super().save_scheduler_job_run(entry)
+
+    def list_scheduler_job_runs(self, limit: int = 50) -> list[dict]:
+        rows = self.conn.execute(
+            """
+            SELECT job_name, run_key, session_state, status,
+                   started_at, finished_at, summary_json, error_message
+            FROM scheduler_job_runs
+            ORDER BY finished_at DESC
+            LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            item["started_at"] = item["started_at"].isoformat()
+            item["finished_at"] = item["finished_at"].isoformat()
+            out.append(item)
+        return out
+
+    def save_market_report(
+        self,
+        *,
+        report_date: date,
+        kind: str,
+        title: str,
+        generated_at: datetime,
+        session_state: str,
+        payload: dict,
+    ) -> None:
+        import json
+
+        self.conn.execute(
+            """
+            INSERT INTO market_reports (
+              report_date, kind, title, generated_at, session_state, payload
+            )
+            VALUES (%s, %s, %s, %s, %s, %s::jsonb)
+            ON CONFLICT (report_date, kind) DO UPDATE SET
+              title = EXCLUDED.title,
+              generated_at = EXCLUDED.generated_at,
+              session_state = EXCLUDED.session_state,
+              payload = EXCLUDED.payload
+            """,
+            (
+                report_date,
+                kind,
+                title,
+                generated_at,
+                session_state,
+                json.dumps(payload),
+            ),
+        )
+        super().save_market_report(
+            report_date=report_date,
+            kind=kind,
+            title=title,
+            generated_at=generated_at,
+            session_state=session_state,
+            payload=payload,
+        )
+
+    def load_market_report(
+        self,
+        *,
+        kind: str,
+        report_date: date | None = None,
+    ) -> dict | None:
+        if report_date is not None:
+            row = self.conn.execute(
+                """
+                SELECT report_date, kind, title, generated_at, session_state, payload
+                FROM market_reports
+                WHERE report_date = %s AND kind = %s
+                """,
+                (report_date, kind),
+            ).fetchone()
+        else:
+            row = self.conn.execute(
+                """
+                SELECT report_date, kind, title, generated_at, session_state, payload
+                FROM market_reports
+                WHERE kind = %s
+                ORDER BY report_date DESC, generated_at DESC
+                LIMIT 1
+                """,
+                (kind,),
+            ).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["report_date"] = out["report_date"].isoformat()
+        out["generated_at"] = out["generated_at"].isoformat()
+        return out
+
+    def list_market_reports(self, limit: int = 20) -> list[dict]:
+        rows = self.conn.execute(
+            """
+            SELECT report_date, kind, title, generated_at, session_state, payload
+            FROM market_reports
+            ORDER BY report_date DESC, generated_at DESC
+            LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            item["report_date"] = item["report_date"].isoformat()
+            item["generated_at"] = item["generated_at"].isoformat()
             out.append(item)
         return out

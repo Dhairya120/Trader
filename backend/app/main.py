@@ -31,7 +31,7 @@ from market.breadth import (
     external_unavailable_panels,
 )
 from market.holidays import load_calendar, sync_calendar_to_store
-from market.session import IST, evaluate_session
+from market.session import IST, SessionState, evaluate_session
 from market.universe import resolve
 from news.feeds import load_news_config
 from news.ingest import enrich_news_item, fetch_news_feeds
@@ -56,7 +56,11 @@ from providers.factory import build_provider
 from providers.kite.provider import KiteProvider, next_6am_ist
 from providers.poller import UniverseQuotePoller, load_breadth_universe
 from pydantic import BaseModel
-from reports.skeletons import build_closing_skeleton, build_pre_market_skeleton
+from reports.skeletons import (
+    build_closing_skeleton,
+    build_next_day_prep_skeleton,
+    build_pre_market_skeleton,
+)
 from risk.costs import load_cost_schedule
 from risk.lockout import evaluate_lockout
 from risk.sizer import SizeRequest, size_position
@@ -71,6 +75,7 @@ from setups.engine import (
 from app.config import Settings
 from app.crypto import decrypt_token, encrypt_token
 from app.quotes import dashboard_rows, dec_str, persist_quotes
+from app.scheduler import KNOWN_SCHEDULER_JOBS
 from app.schema import ensure_outlook_restricted_role, migrate
 from app.store import MemoryStore, PostgresStore
 
@@ -534,25 +539,53 @@ def create_app(
             now=_now(app),
         )
         news_rows = _enriched_news(app)
+        now = _now(app)
+        today = now.date()
+
+        def _report_or_skeleton(kind: str, builder) -> dict:
+            saved = app.state.store.load_market_report(kind=kind, report_date=today)
+            if saved is not None and isinstance(saved.get("payload"), dict):
+                return {**saved["payload"], "persisted": True}
+            return {**builder(), "persisted": False}
+
         return {
             "session": session_dict,
             "sector_performance": sectors_ranked,
             "breadth": breadth,
             "external": external_unavailable_panels(),
             "reports": {
-                "pre_market": build_pre_market_skeleton(
-                    session=session_dict,
-                    indices=indices,
-                    sectors=sectors_ranked,
-                    breadth=breadth,
-                    news_items=news_rows,
+                "pre_market": _report_or_skeleton(
+                    "pre_market",
+                    lambda: build_pre_market_skeleton(
+                        session=session_dict,
+                        indices=indices,
+                        sectors=sectors_ranked,
+                        breadth=breadth,
+                        news_items=news_rows,
+                        as_of=now,
+                    ),
                 ),
-                "closing": build_closing_skeleton(
-                    session=session_dict,
-                    indices=indices,
-                    sectors=sectors_ranked,
-                    breadth=breadth,
-                    news_items=news_rows,
+                "closing": _report_or_skeleton(
+                    "closing",
+                    lambda: build_closing_skeleton(
+                        session=session_dict,
+                        indices=indices,
+                        sectors=sectors_ranked,
+                        breadth=breadth,
+                        news_items=news_rows,
+                        as_of=now,
+                    ),
+                ),
+                "next_day_prep": _report_or_skeleton(
+                    "next_day_prep",
+                    lambda: build_next_day_prep_skeleton(
+                        session=session_dict,
+                        indices=indices,
+                        sectors=sectors_ranked,
+                        breadth=breadth,
+                        news_items=news_rows,
+                        as_of=now,
+                    ),
                 ),
             },
         }
@@ -1338,6 +1371,51 @@ def create_app(
             "today_usage": usage_rows,
             "all_usage": all_usage,
             "recent_audit_logs": audit_logs,
+        }
+
+    @app.get("/api/diagnostics/jobs")
+    def scheduler_jobs_diagnostics(limit: int = 40):
+        now = _now(app)
+        session_snap = evaluate_session(now, app.state.calendar)
+        runs = app.state.store.list_scheduler_job_runs(limit=limit)
+        latest_by_job: dict[str, dict] = {}
+        for row in runs:
+            jname = str(row.get("job_name") or "")
+            if jname and jname not in latest_by_job:
+                latest_by_job[jname] = row
+
+        job_statuses = []
+        for job_name in KNOWN_SCHEDULER_JOBS:
+            latest = latest_by_job.get(job_name)
+            job_statuses.append(
+                {
+                    "job_name": job_name,
+                    "status": latest["status"] if latest else "PENDING",
+                    "run_key": latest["run_key"] if latest else None,
+                    "session_state": latest["session_state"] if latest else None,
+                    "finished_at": latest["finished_at"] if latest else None,
+                    "error_message": latest.get("error_message") if latest else None,
+                    "summary_json": latest.get("summary_json") if latest else {},
+                }
+            )
+        return {
+            "timestamp_ist": now.isoformat(),
+            "session_state": session_snap.state.value,
+            "session_label": session_snap.label,
+            "unknown_calendar_guard_active": session_snap.state == SessionState.UNKNOWN,
+            "holiday_guard_active": session_snap.state
+            in {SessionState.CLOSED_WEEKEND, SessionState.CLOSED_HOLIDAY},
+            "calendar_source": app.state.calendar.source,
+            "job_statuses": job_statuses,
+            "recent_runs": runs,
+        }
+
+    @app.get("/api/reports/latest")
+    def latest_reports(limit: int = 15):
+        ov = market_overview()
+        return {
+            "reports": ov["reports"],
+            "history": app.state.store.list_market_reports(limit=limit),
         }
 
     @app.get("/auth/kite/login")
