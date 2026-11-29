@@ -30,13 +30,22 @@ Fill in `.env`:
 - `KITE_API_KEY` and `KITE_API_SECRET`: from `developers.kite.trade` (redirect URL `http://127.0.0.1:5000/callback`)
 - Leave `DATA_PROVIDER=kite` (or set `DATA_PROVIDER=simulated` with `APP_ENV=development` for labelled UI walk testing without exchange credentials)
 
-### 2. Data stores (Docker Compose or Local PostgreSQL 16 or newer)
+### 2. Full Stack via Docker Compose (Recommended)
 
-Start TimescaleDB (PostgreSQL 16 or newer; tested on 19) and Redis 7 bound to `127.0.0.1`:
+After creating `.env` (ensure `POSTGRES_PASSWORD` and `APP_SECRET` are set), build and run **TimescaleDB, Redis, Backend API, IST Worker, and Frontend UI** together:
 
 ```powershell
-docker compose up -d
+docker compose up --build
 ```
+
+- **Frontend UI:** `http://127.0.0.1:3000`
+- **Backend API & Docs:** `http://127.0.0.1:5000/docs` and `http://127.0.0.1:5000/health`
+
+*(Cloud backend hosting: Vercel Serverless cannot run WebSockets `/ws/market`, `worker.py`, or repo-root `config/`/`data/` reads from `backend/` alone. Deploy `backend/Dockerfile` from repo root `.` via [render.yaml](render.yaml) on Render/Railway/Fly, and point Vercel `frontend` `NEXT_PUBLIC_API_URL` to that URL with `CORS_ORIGINS` set to your Vercel domain.)*
+
+### 3. Local Native Setup (Without Docker)
+
+Start PostgreSQL 16 or newer (tested on 19) and Redis 7 bound to `127.0.0.1` (or run only data stores via `docker compose up -d timescaledb redis`):
 
 For local PostgreSQL 16 or newer (tested on 19) without Docker, bootstrap roles/database with `backend\.venv\Scripts\python.exe scripts\setup_local_postgres.py`, then apply schema migrations as the owner role:
 
@@ -46,7 +55,7 @@ backend\.venv\Scripts\python.exe -m app.schema
 
 > **Role separation:** The Market Outlook ledger runtime connects using **only** `OUTLOOK_LEDGER_DATABASE_URL` (`outlook_writer`, `INSERT`/`SELECT` only, zero DDL/mutation privileges). Table-owner credentials (`DATABASE_URL` / `postgres`) are strictly for schema migrations (`python -m app.schema`) and throwaway DB verification (`scripts/verify_outlook_postgres.py`), never for runtime ledger mutations.
 
-### 3. Backend (API + Worker)
+### 4. Native Backend (API + Worker, Without Docker)
 
 Install into `backend/.venv` if not already installed:
 
@@ -69,7 +78,7 @@ Push-Location backend
 .\.venv\Scripts\python.exe worker.py
 ```
 
-### 4. Frontend (Next.js)
+### 5. Native Frontend (Next.js, Without Docker)
 
 Install dependencies and start on `127.0.0.1:3000`:
 

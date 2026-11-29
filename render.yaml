@@ -1,0 +1,31 @@
+# Render Blueprint for hosting the persistent Python FastAPI backend cleanly
+# (keeps repo-root config/ and data/, supports WebSockets /ws/market).
+services:
+  - type: web
+    name: market-terminal-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    plan: free
+    envVars:
+      - key: APP_ENV
+        value: development
+      - key: DATA_PROVIDER
+        value: simulated
+      - key: APP_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: OUTLOOK_LEDGER_DATABASE_URL
+        sync: false
+      - key: KITE_API_KEY
+        sync: false
+      - key: KITE_API_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false

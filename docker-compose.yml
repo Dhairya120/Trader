@@ -1,5 +1,3 @@
-# Local data stores only. The API, worker, and Next.js run on the host
-# so the Kite browser redirect to 127.0.0.1:5000 does not depend on Docker.
 services:
   timescaledb:
     image: timescale/timescaledb:2.17.2-pg16
@@ -11,11 +9,67 @@ services:
       POSTGRES_DB: market
     volumes:
       - market_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trader -d market"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   redis:
     image: redis:7-alpine
     ports:
       - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://trader:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@timescaledb:5432/market
+      OUTLOOK_LEDGER_DATABASE_URL: postgresql://${OUTLOOK_LEDGER_ROLE:-outlook_writer}:${OUTLOOK_APP_PASSWORD:-CHANGE_BEFORE_STARTING_POSTGRES}@timescaledb:5432/market
+      REDIS_URL: redis://redis:6379/0
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://127.0.0.1:3000}
+    ports:
+      - "127.0.0.1:5000:5000"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-u", "backend/worker.py"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://trader:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@timescaledb:5432/market
+      OUTLOOK_LEDGER_DATABASE_URL: postgresql://${OUTLOOK_LEDGER_ROLE:-outlook_writer}:${OUTLOOK_APP_PASSWORD:-CHANGE_BEFORE_STARTING_POSTGRES}@timescaledb:5432/market
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://127.0.0.1:5000}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
 
 volumes:
   market_pg:

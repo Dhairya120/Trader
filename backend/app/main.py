@@ -311,6 +311,15 @@ def create_app(
         allow_headers=["*"],
     )
 
+    @app.get("/")
+    def root():
+        return {
+            "service": "market-terminal",
+            "status": "ok",
+            "health": "/health",
+            "docs": "/docs",
+        }
+
     @app.get("/health")
     def health():
         db_up = app.state.db_error is None and app.state.store.kind == "postgres"

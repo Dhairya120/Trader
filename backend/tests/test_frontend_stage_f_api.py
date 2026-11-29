@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
+import yaml
 from app.config import Settings
 from app.main import create_app
 from app.store import MemoryStore
@@ -407,3 +409,32 @@ def test_journal_analytics_reports_and_behavior_metrics():
     ]
     assert analytics["best_strategies"][0]["strategy"] == "sr_breakout"
     assert analytics["best_strategies"][0]["net_pnl_inr"] == "550.00"
+
+
+def test_root_endpoint_and_docker_config_files():
+    app, _ = _make_client()
+    with TestClient(app) as client:
+        root_res = client.get("/")
+        assert root_res.status_code == 200
+        payload = root_res.json()
+        assert payload["service"] == "market-terminal"
+        assert payload["health"] == "/health"
+        assert payload["docs"] == "/docs"
+
+    repo_root = Path(__file__).resolve().parents[2]
+    compose = yaml.safe_load((repo_root / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert {"timescaledb", "redis", "backend", "worker", "frontend"} <= set(compose["services"])
+    assert compose["services"]["backend"]["build"]["context"] == "."
+    assert compose["services"]["backend"]["build"]["dockerfile"] == "backend/Dockerfile"
+    assert compose["services"]["frontend"]["build"]["dockerfile"] == "frontend/Dockerfile"
+
+    backend_df = (repo_root / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY config ./config" in backend_df
+    assert "COPY data ./data" in backend_df
+    assert "pip install --no-cache-dir -e ./backend" in backend_df
+
+    dockerignore = (repo_root / ".dockerignore").read_text(encoding="utf-8")
+    assert ".env" in dockerignore
+    assert ".kite_token.json" in dockerignore
+    assert "backups/" in dockerignore
+
