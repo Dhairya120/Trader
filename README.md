@@ -41,13 +41,11 @@ docker compose up --build
 - **Frontend UI:** `http://127.0.0.1:3000`
 - **Backend API & Docs:** `http://127.0.0.1:5000/docs` and `http://127.0.0.1:5000/health`
 
-*(Cloud backend hosting: Vercel Serverless cannot run WebSockets `/ws/market`, `worker.py`, or repo-root `config/`/`data/` reads from `backend/` alone. Deploy `backend/Dockerfile` from repo root `.` via [render.yaml](render.yaml) on Render/Railway/Fly, and point Vercel `frontend` `NEXT_PUBLIC_API_URL` to that URL with `CORS_ORIGINS` set to your Vercel domain.)*
+*(Cloud backend hosting: Vercel Serverless cannot run WebSockets `/ws/market`, `worker.py`, or repo-root `config/`/`data/` reads from `backend/` alone. Deploy `backend/Dockerfile` from repo root `.` via [render.yaml](render.yaml) on Render/Railway/Fly — or use the published GHCR container `ghcr.io/dhairya120/trader-backend:latest` built by `.github/workflows/docker.yml` — and point Vercel `frontend` `NEXT_PUBLIC_API_URL` to that URL with `CORS_ORIGINS` set to your Vercel domain.)*
 
 ### 3. Local Native Setup (Without Docker)
 
-Start PostgreSQL 16 or newer (tested on 19) and Redis 7 bound to `127.0.0.1` (or run only data stores via `docker compose up -d timescaledb redis`):
-
-For local PostgreSQL 16 or newer (tested on 19) without Docker, bootstrap roles/database with `backend\.venv\Scripts\python.exe scripts\setup_local_postgres.py`, then apply schema migrations as the owner role:
+Start TimescaleDB (PostgreSQL 16 or newer; tested on 19) and Redis 7 bound to `127.0.0.1` (`docker compose up -d timescaledb redis`), or for local PostgreSQL without Docker bootstrap roles/database with `backend\.venv\Scripts\python.exe scripts\setup_local_postgres.py`, then apply schema migrations as the owner role:
 
 ```powershell
 backend\.venv\Scripts\python.exe -m app.schema
