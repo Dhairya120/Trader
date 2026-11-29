@@ -71,7 +71,8 @@ class ScorecardConfig:
 
 @dataclass(frozen=True)
 class VolatilityConfig:
-    expected_range_source: str = "calibrated_trailing_atr"
+    expected_range_source: str = "raw_trailing_atr"
+    apply_atr_calibration: bool = False
     har_shadow_only: bool = True
 
 
@@ -198,7 +199,8 @@ def load_outlook_config(path: Path) -> OutlookConfig:
 
     v = raw.get("volatility") or {}
     volatility = VolatilityConfig(
-        expected_range_source=str(v.get("expected_range_source", "calibrated_trailing_atr")),
+        expected_range_source=str(v.get("expected_range_source", "raw_trailing_atr")),
+        apply_atr_calibration=bool(v.get("apply_atr_calibration", False)),
         har_shadow_only=bool(v.get("har_shadow_only", True)),
     )
 

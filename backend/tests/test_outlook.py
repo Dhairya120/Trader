@@ -598,7 +598,7 @@ def test_stage2b_volatility_walk_forward_and_prediction():
     assert rep.status == "OK"
     assert rep.primary_comparison_name == "hl_range QLIKE vs calibrated trailing_atr"
     assert rep.recommended_expected_range_source in {
-        "calibrated_trailing_atr",
+        "raw_trailing_atr",
         "har_log_ridge",
     }
     assert rep.abs_ret_report is not None and rep.hl_range_report is not None
@@ -631,23 +631,25 @@ def test_stage2b_volatility_walk_forward_and_prediction():
         calendar=cal,
     )
     assert pred_live.status == "OK"
-    assert pred_live.expected_range_source == "calibrated_trailing_atr"
+    assert pred_live.expected_range_source == "raw_trailing_atr"
     assert pred_live.har_shadow_only is True
-    assert (
-        pred_live.active_abs_ret_pct
-        == pred_live.baselines["calibrated_trailing_atr"]["abs_ret_pct"]
-    )
+    assert pred_live.atr_hl_scale == 1.0
+    assert pred_live.atr_abs_scale is None
+    assert pred_live.active_abs_ret_pct is None
     assert (
         pred_live.active_hl_range_pct
-        == pred_live.baselines["calibrated_trailing_atr"]["hl_range_pct"]
+        == pred_live.baselines["raw_trailing_atr"]["hl_range_pct"]
     )
     assert (
         pred_live.shadow_model_abs_ret_pct is not None
         and pred_live.shadow_model_abs_ret_pct > 0
     )
-    assert {"india_vix_implied", "calibrated_trailing_atr", "ewma"} <= set(
-        pred_live.baselines.keys()
-    )
+    assert {
+        "raw_trailing_atr",
+        "india_vix_implied",
+        "calibrated_trailing_atr",
+        "ewma",
+    } <= set(pred_live.baselines.keys())
     assert pred_live.india_vix_reference["status"] == "LIVE"
     assert pred_live.india_vix_reference["implied_abs_ret_pct"] > 0
     assert pred_live.india_vix_reference["implied_hl_range_pct"] > 0
@@ -1079,7 +1081,8 @@ def test_stage3_api_outlook_endpoints_strip_probs_on_main_route(tmp_path):
         assert body["show_probabilities"] is False
         assert body["probs"] is None
         assert body["prob_intervals"] is None
-        assert body["volatility_context"]["expected_range_source"] == "calibrated_trailing_atr"
+        assert body["volatility_context"]["expected_range_source"] == "raw_trailing_atr"
+        assert body["volatility_context"]["atr_hl_scale"] == 1.0
         assert body["volatility_context"]["har_shadow_only"] is True
         assert body["volatility_context"]["india_vix_reference"]["status"] == "UNAVAILABLE"
         assert "shadow_volatility_model" not in body
@@ -1107,7 +1110,8 @@ def test_setup_engine_never_wires_outlook_filter():
     """Verify outlook_filter_enabled stays false and setups/engine.py stays uncoupled."""
     cfg = load_outlook_config(ROOT / "config" / "outlook.yaml")
     assert cfg.gating.outlook_filter_enabled is False
-    assert cfg.volatility.expected_range_source == "calibrated_trailing_atr"
+    assert cfg.volatility.expected_range_source == "raw_trailing_atr"
+    assert cfg.volatility.apply_atr_calibration is False
     assert cfg.volatility.har_shadow_only is True
 
     engine_src = (ROOT / "backend" / "setups" / "engine.py").read_text(encoding="utf-8")
@@ -1236,6 +1240,11 @@ def test_api_india_vix_reference_live_vs_stale_and_simulated(tmp_path):
     from app.store import MemoryStore
     from fastapi.testclient import TestClient
     from providers.base import InstrumentRecord, ProviderStatus, QuoteRecord
+    from providers.kite.provider import KiteProvider
+    from providers.simulated.provider import SimulatedProvider
+
+    assert KiteProvider("", "", None, None).volatility_index_symbol() == ("NSE", "INDIA VIX")
+    assert SimulatedProvider().volatility_index_symbol() is None
 
     frozen_now = datetime(2026, 11, 27, 11, 0, tzinfo=IST)
     daily_bars = _make_daily_bars(
@@ -1250,7 +1259,7 @@ def test_api_india_vix_reference_live_vs_stale_and_simulated(tmp_path):
             close=b.close,
             volume=b.volume,
             is_gap=False,
-            source="kite",
+            source="custom_broker",
         )
         for b in daily_bars
     ]
@@ -1263,16 +1272,19 @@ def test_api_india_vix_reference_live_vs_stale_and_simulated(tmp_path):
             close=Decimal("14.2"),
             volume=None,
             is_gap=False,
-            source="kite",
+            source="custom_broker",
         )
         for b in daily_bars
     ]
 
-    class _LiveVixProvider:
-        name = "kite"
+    class _CustomVixProvider:
+        name = "custom_broker"
+
+        def volatility_index_symbol(self):
+            return ("IDX", "CUSTOM_VIX")
 
         def status(self):
-            return ProviderStatus(provider="kite", connected=True, message="ok")
+            return ProviderStatus(provider="custom_broker", connected=True, message="ok")
 
         def can_stream(self):
             return False
@@ -1284,9 +1296,6 @@ def test_api_india_vix_reference_live_vs_stale_and_simulated(tmp_path):
             return {}
 
         def historical(self, *args, **kwargs):
-            return []
-
-        def historical_candles(self, *args, **kwargs):
             return []
 
     store = MemoryStore()
@@ -1304,10 +1313,10 @@ def test_api_india_vix_reference_live_vs_stale_and_simulated(tmp_path):
                 1,
             ),
             InstrumentRecord(
-                "NSE",
-                "INDIA VIX",
-                "INDIA VIX",
-                264969,
+                "IDX",
+                "CUSTOM_VIX",
+                "India VIX",
+                999001,
                 None,
                 "INDEX",
                 "INDICES",
@@ -1316,9 +1325,11 @@ def test_api_india_vix_reference_live_vs_stale_and_simulated(tmp_path):
             ),
         ]
     )
-    assert 264969 in active_subscriptions(store)
+    prov = _CustomVixProvider()
+    assert 999001 in active_subscriptions(store, prov)
+    assert 999001 not in active_subscriptions(store, SimulatedProvider())
     nifty_id = store.get("NSE", "NIFTY 50").id
-    vix_id = store.get("NSE", "INDIA VIX").id
+    vix_id = store.get("IDX", "CUSTOM_VIX").id
     store.save_candles(nifty_id, "1d", live_bars)
     store.save_candles(vix_id, "1d", vix_bars)
 
@@ -1332,22 +1343,22 @@ def test_api_india_vix_reference_live_vs_stale_and_simulated(tmp_path):
     app = create_app(
         settings=settings,
         store=store,
-        provider=_LiveVixProvider(),
+        provider=prov,
         clock=lambda: frozen_now,
     )
     with TestClient(app) as client:
-        # Live India VIX quote (within stale_index_seconds)
-        app.state.live_quotes[("NSE", "INDIA VIX")] = QuoteRecord(
-            exchange="NSE",
-            tradingsymbol="INDIA VIX",
-            instrument_token=264969,
+        # Live custom-provider VIX quote (within stale_index_seconds)
+        app.state.live_quotes[("IDX", "CUSTOM_VIX")] = QuoteRecord(
+            exchange="IDX",
+            tradingsymbol="CUSTOM_VIX",
+            instrument_token=999001,
             last_price=Decimal("15.10"),
             open=Decimal("14.90"),
             high=Decimal("15.40"),
             low=Decimal("14.70"),
             prev_close=Decimal("14.80"),
             volume=None,
-            source="kite",
+            source="custom_broker",
             exchange_timestamp=frozen_now - timedelta(seconds=2),
             received_at=frozen_now - timedelta(seconds=2),
         )
@@ -1361,17 +1372,17 @@ def test_api_india_vix_reference_live_vs_stale_and_simulated(tmp_path):
         assert vix_ref["implied_hl_range_pct"] > 0
 
         # Stale India VIX quote (> stale_index_seconds) MUST fall back to UNAVAILABLE
-        app.state.live_quotes[("NSE", "INDIA VIX")] = QuoteRecord(
-            exchange="NSE",
-            tradingsymbol="INDIA VIX",
-            instrument_token=264969,
+        app.state.live_quotes[("IDX", "CUSTOM_VIX")] = QuoteRecord(
+            exchange="IDX",
+            tradingsymbol="CUSTOM_VIX",
+            instrument_token=999001,
             last_price=Decimal("15.10"),
             open=Decimal("14.90"),
             high=Decimal("15.40"),
             low=Decimal("14.70"),
             prev_close=Decimal("14.80"),
             volume=None,
-            source="kite",
+            source="custom_broker",
             exchange_timestamp=frozen_now - timedelta(seconds=20),
             received_at=frozen_now - timedelta(seconds=20),
         )
@@ -1391,7 +1402,6 @@ def test_open_store_connects_as_restricted_role_not_owner(monkeypatch, tmp_path)
     from app.config import Settings
     from app.main import _open_store
     from app.store import PostgresStore
-    from outlook.ledger import LedgerRequiresPostgresError
 
     class _Res:
         def __init__(self, row=None, rows=None) -> None:
@@ -1439,15 +1449,29 @@ def test_open_store_connects_as_restricted_role_not_owner(monkeypatch, tmp_path)
         mod.connect = _connect
         return mod
 
-    base_settings = Settings(
+    missing_url_settings = Settings(
         app_env="development",
         data_provider="simulated",
         database_url="postgresql://trader:strongpass1@localhost:5432/market",
         outlook_ledger_role="outlook_writer",
         outlook_app_password="strongwriterpass1",
+        outlook_ledger_database_url="",
         holidays_path=ROOT / "config" / "market_holidays.yaml",
         costs_path=ROOT / "config" / "costs.yaml",
         kite_token_file=str(tmp_path / "tok.json"),
+    )
+    try:
+        _open_store(missing_url_settings)
+        assert False, "Startup MUST fail clearly when OUTLOOK_LEDGER_DATABASE_URL is missing"
+    except RuntimeError as exc:
+        assert "OUTLOOK_LEDGER_DATABASE_URL is missing" in str(exc)
+
+    base_settings = missing_url_settings.model_copy(
+        update={
+            "outlook_ledger_database_url": (
+                "postgresql://outlook_writer:strongwriterpass1@localhost:5432/market"
+            )
+        }
     )
 
     fake_ok = _build_fake_psycopg(ledger_returns_role="outlook_writer")
@@ -1461,17 +1485,12 @@ def test_open_store_connects_as_restricted_role_not_owner(monkeypatch, tmp_path)
     assert store_ok.ledger_conn is not store_ok.conn
     store_ok.close()
 
-    # If DSN somehow authenticates as owner 'trader', fail closed (ledger_conn=None)
+    # If live DSN authenticates as owner 'trader', startup MUST fail loudly
     fake_bad = _build_fake_psycopg(ledger_returns_role="trader")
     monkeypatch.setitem(sys.modules, "psycopg", fake_bad)
     monkeypatch.setitem(sys.modules, "psycopg.rows", fake_bad.rows)
-    store_bad, err_bad = _open_store(base_settings)
-    assert err_bad is None
-    assert isinstance(store_bad, PostgresStore)
-    assert store_bad.ledger_conn is None
     try:
-        store_bad.list_outlook_forecasts()
-        assert False, "Must refuse ledger access when role equals owner"
-    except LedgerRequiresPostgresError:
-        pass
-    store_bad.close()
+        _open_store(base_settings)
+        assert False, "Startup must fail if OUTLOOK_LEDGER_DATABASE_URL connects as table owner"
+    except RuntimeError as exc:
+        assert "expected restricted role" in str(exc)

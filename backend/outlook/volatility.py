@@ -41,7 +41,7 @@ SQRT_4_LN_2 = math.sqrt(4.0 * math.log(2.0))  # ~1.665109: Parkinson HL / sigma 
 SQRT_252 = math.sqrt(252.0)
 EPS_PCT = 0.05  # 5 bps variance floor to keep QLIKE bounded on flat closes
 EPS_VAR = EPS_PCT * EPS_PCT
-DEFAULT_EXPECTED_RANGE_SOURCE = "calibrated_trailing_atr"
+DEFAULT_EXPECTED_RANGE_SOURCE = "raw_trailing_atr"
 
 
 @dataclass(frozen=True)
@@ -95,7 +95,7 @@ class VolatilityWalkForwardReport:
     primary_comparison_name: str
     beats_primary: bool
     primary_verdict: str  # beats calibrated ATR | does not beat calibrated ATR
-    recommended_expected_range_source: str  # har_log_ridge | calibrated_trailing_atr
+    recommended_expected_range_source: str  # har_log_ridge | raw_trailing_atr
     multiple_comparisons_note: str
     calibration_scales: dict[str, float]
     abs_ret_report: VolatilityTargetReport | None
@@ -730,7 +730,7 @@ def run_volatility_walk_forward(
     primary_verdict = (
         "beats calibrated ATR" if beats_primary else "does not beat calibrated ATR"
     )
-    rec_source = "har_log_ridge" if beats_primary else "calibrated_trailing_atr"
+    rec_source = "har_log_ridge" if beats_primary else DEFAULT_EXPECTED_RANGE_SOURCE
     scales_summary = {
         "atr_hl_mean_scale_last": round(atr_hl_mean_hist[-1], 4),
         "atr_hl_qlike_scale_last": round(atr_hl_qlike_hist[-1], 4),
@@ -764,7 +764,7 @@ def run_volatility_walk_forward(
 class VolatilityPrediction:
     status: str  # OK | INSUFFICIENT_HISTORY
     reason: str | None
-    expected_range_source: str  # calibrated_trailing_atr (active) | har_log_ridge
+    expected_range_source: str  # raw_trailing_atr | calibrated_trailing_atr | har_log_ridge
     active_abs_ret_pct: float | None
     active_hl_range_pct: float | None
     shadow_model_abs_ret_pct: float | None
@@ -774,7 +774,7 @@ class VolatilityPrediction:
     baselines: dict[str, dict[str, float | None]]
     india_vix_reference: dict[str, Any] = field(default_factory=dict)
     har_shadow_only: bool = True
-    verdict_note: str = "calibrated_trailing_atr_active_har_shadow_only"
+    verdict_note: str = "raw_atr14_active_har_shadow_only"
 
 
 def _unavailable_vix_reference(
@@ -817,9 +817,10 @@ def predict_next_day_volatility(
     min_train_bars: int = 60,
     alpha: float = 25.0,
     expected_range_source: str = DEFAULT_EXPECTED_RANGE_SOURCE,
+    apply_atr_calibration: bool = False,
     har_shadow_only: bool = True,
 ) -> VolatilityPrediction:
-    """Compute calibrated ATR active range + shadow HAR log-Ridge volatility predictions."""
+    """Compute raw ATR(14) active range + shadow HAR/calibrated volatility references."""
     vix_live = (
         india_vix_freshness == "LIVE"
         and india_vix_value is not None
@@ -976,6 +977,7 @@ def predict_next_day_volatility(
         fallback=1.0,
     )
     atr_hl_raw = max(EPS_PCT, atr_pct)
+    raw_atr_hl = round(atr_hl_raw, 4)
     atr_abs = round(max(EPS_PCT, atr_hl_raw * atr_abs_scale), 4)
     atr_hl = round(max(EPS_PCT, atr_hl_raw * atr_hl_scale), 4)
 
@@ -1024,20 +1026,40 @@ def predict_next_day_volatility(
         vix_ref = _unavailable_vix_reference(india_vix_freshness)
 
     use_har = expected_range_source == "har_log_ridge" and not har_shadow_only
-    active_abs = har_abs if use_har else atr_abs
-    active_hl = har_hl if use_har else atr_hl
+    use_cal_atr = (not use_har) and (
+        apply_atr_calibration or expected_range_source == "calibrated_trailing_atr"
+    )
+    if use_har:
+        resolved_source = "har_log_ridge"
+        active_abs: float | None = har_abs
+        active_hl = har_hl
+        rep_abs_scale: float | None = None
+        rep_hl_scale: float | None = None
+    elif use_cal_atr:
+        resolved_source = "calibrated_trailing_atr"
+        active_abs = atr_abs
+        active_hl = atr_hl
+        rep_abs_scale = round(atr_abs_scale, 4)
+        rep_hl_scale = round(atr_hl_scale, 4)
+    else:
+        resolved_source = "raw_trailing_atr"
+        active_abs = None
+        active_hl = raw_atr_hl
+        rep_abs_scale = None
+        rep_hl_scale = 1.0
 
     return VolatilityPrediction(
         status="OK",
         reason=None,
-        expected_range_source="har_log_ridge" if use_har else "calibrated_trailing_atr",
+        expected_range_source=resolved_source,
         active_abs_ret_pct=active_abs,
         active_hl_range_pct=active_hl,
         shadow_model_abs_ret_pct=har_abs,
         shadow_model_hl_range_pct=har_hl,
-        atr_abs_scale=round(atr_abs_scale, 4),
-        atr_hl_scale=round(atr_hl_scale, 4),
+        atr_abs_scale=rep_abs_scale,
+        atr_hl_scale=rep_hl_scale,
         baselines={
+            "raw_trailing_atr": {"abs_ret_pct": None, "hl_range_pct": raw_atr_hl},
             "india_vix_implied": {"abs_ret_pct": vix_abs, "hl_range_pct": vix_hl},
             "calibrated_trailing_atr": {"abs_ret_pct": atr_abs, "hl_range_pct": atr_hl},
             "ewma": {

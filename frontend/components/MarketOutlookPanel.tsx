@@ -236,7 +236,9 @@ export default function MarketOutlookPanel() {
               <div className="mt-1 text-muted">
                 Expected range ({data.volatility_context.expected_range_source}):{" "}
                 {data.volatility_context.status === "OK"
-                  ? `|ret| ~${data.volatility_context.expected_abs_ret_pct}% · HL ~${data.volatility_context.expected_hl_range_pct}%`
+                  ? data.volatility_context.expected_abs_ret_pct != null
+                    ? `|ret| ~${data.volatility_context.expected_abs_ret_pct}% · HL ~${data.volatility_context.expected_hl_range_pct}%`
+                    : `ATR(14) HL ~${data.volatility_context.expected_hl_range_pct}%`
                   : data.volatility_context.status}
               </div>
               <div className="mt-1 text-muted">
@@ -304,14 +306,16 @@ export default function MarketOutlookPanel() {
               </div>
               <div className="border border-line p-2">
                 <div className="text-[11px] text-muted">
-                  Shadow Volatility: HAR Log-Ridge (vs Active Calibrated ATR)
+                  Shadow Volatility: HAR Log-Ridge (vs Active {diag.volatility_context.expected_range_source})
                 </div>
                 {diag.shadow_volatility_model.abs_ret_pct != null ? (
                   <div className="num mt-1">
                     HAR Shadow: |ret| {diag.shadow_volatility_model.abs_ret_pct}% · HL{" "}
-                    {diag.shadow_volatility_model.hl_range_pct}% · Active Calibrated ATR: |ret|{" "}
-                    {diag.volatility_context.expected_abs_ret_pct}% · HL{" "}
-                    {diag.volatility_context.expected_hl_range_pct}%
+                    {diag.shadow_volatility_model.hl_range_pct}% · Active{" "}
+                    {diag.volatility_context.expected_abs_ret_pct != null
+                      ? `|ret| ${diag.volatility_context.expected_abs_ret_pct}% · `
+                      : ""}
+                    HL {diag.volatility_context.expected_hl_range_pct}%
                   </div>
                 ) : (
                   <div className="mt-1 text-muted">Shadow volatility model disabled (insufficient history)</div>

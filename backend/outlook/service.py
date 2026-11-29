@@ -13,6 +13,7 @@ from ingest.candles import Bar
 from ingest.freshness import classify
 from market.session import IST, Calendar, SessionState, evaluate_session
 from market.universe import HEADLINE
+from providers.base import resolve_volatility_index_symbol
 
 from outlook.config import OutlookConfig, load_outlook_config
 from outlook.events import EventsCalendar, load_events_calendar
@@ -258,6 +259,7 @@ def evaluate_and_log_instrument(
             calendar=events_calendar,
             min_train_bars=h_cfg.min_train_bars,
             expected_range_source=outlook_config.volatility.expected_range_source,
+            apply_atr_calibration=outlook_config.volatility.apply_atr_calibration,
             har_shadow_only=outlook_config.volatility.har_shadow_only,
         )
 
@@ -441,9 +443,11 @@ def evaluate_and_log_instrument(
                         model_role="active" if is_active_range else "baseline",
                         decision_time=decision_time,
                         target_time=target_time,
-                        model_version="vol-calibrated-atr-v1"
-                        if is_active_range
-                        else "vol-baseline-v1",
+                        model_version=(
+                            "vol-raw-atr14-v1"
+                            if b_name == "raw_trailing_atr"
+                            else ("vol-calibrated-atr-v1" if is_active_range else "vol-baseline-v1")
+                        ),
                         feature_snapshot={},
                         feature_hash=snapshot.snapshot_hash,
                         feature_availability=availability_dict,
@@ -526,7 +530,9 @@ def evaluate_and_log_instrument(
         "volatility_context": {
             "status": vol_pred.status if vol_pred else "DISABLED",
             "expected_range_source": (
-                vol_pred.expected_range_source if vol_pred else "calibrated_trailing_atr"
+                vol_pred.expected_range_source
+                if vol_pred
+                else outlook_config.volatility.expected_range_source
             ),
             "har_shadow_only": vol_pred.har_shadow_only if vol_pred else True,
             "expected_abs_ret_pct": vol_pred.active_abs_ret_pct if vol_pred else None,
@@ -642,8 +648,9 @@ def run_worker_outlook_cycle(
     if horizons_due:
         nifty_row = store.get("NSE", "NIFTY 50")
         bank_row = store.get("NSE", "NIFTY BANK")
-        vix_row = store.get("NSE", "INDIA VIX")
-        vix_q = store.load_quotes([("NSE", "INDIA VIX")]).get(("NSE", "INDIA VIX"))
+        vix_key = resolve_volatility_index_symbol(provider)
+        vix_row = store.get(*vix_key) if vix_key is not None else None
+        vix_q = store.load_quotes([vix_key]).get(vix_key) if vix_key is not None else None
         p_status = provider.status() if hasattr(provider, "status") else None
         p_connected = bool(getattr(p_status, "connected", False))
         vix_freshness = (

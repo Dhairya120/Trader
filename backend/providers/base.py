@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 
 
 @dataclass(frozen=True)
@@ -91,3 +91,11 @@ class MarketDataProvider(Protocol):
     def unsubscribe(self, tokens: list[int]) -> None: ...
 
     def stop_stream(self) -> None: ...
+
+    def volatility_index_symbol(self) -> tuple[str, str] | None: ...
+
+
+def resolve_volatility_index_symbol(provider: Any) -> tuple[str, str] | None:
+    """Return the provider-specific (exchange, tradingsymbol) volatility index, or None."""
+    fn = getattr(provider, "volatility_index_symbol", None)
+    return fn() if callable(fn) else None

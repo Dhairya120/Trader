@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from app.config import Settings
-from app.main import _open_store
+from app.main import _open_store, validate_ledger_database_settings
 from app.schema import ensure_outlook_restricted_role, migrate
 from app.store import PostgresStore
 from ingest.candles import Bar
@@ -51,6 +51,11 @@ def main() -> int:
     if "change_me" in settings.database_url:
         print("FAILED [config]: Refusing default change_me password in DATABASE_URL")
         return 1
+    try:
+        app_dsn, url_pw = validate_ledger_database_settings(settings)
+    except RuntimeError as exc:
+        print(f"FAILED [config]: {exc}")
+        return 1
 
     try:
         admin_conn = psycopg.connect(
@@ -60,16 +65,15 @@ def main() -> int:
             row_factory=dict_row,
         )
     except psycopg.Error as exc:
-        print(f"NOT VERIFIED [connect]: Cannot reach Postgres on localhost:5432 ({type(exc).__name__})")
+        print(
+            "NOT VERIFIED [connect]: Cannot reach Postgres on localhost:5432 "
+            f"({type(exc).__name__})"
+        )
         return 2
 
     checks: list[tuple[str, str, str]] = []
     role_name = settings.outlook_ledger_role
-    role_pw = (
-        settings.outlook_app_password
-        or os.getenv("OUTLOOK_APP_PASSWORD")
-        or secrets.token_urlsafe(24)
-    )
+    role_pw = url_pw or os.getenv("OUTLOOK_APP_PASSWORD") or secrets.token_urlsafe(24)
 
     try:
         has_ts = migrate(admin_conn)
@@ -79,9 +83,6 @@ def main() -> int:
     except psycopg.Error as exc:
         checks.append(("1_schema_and_triggers", "FAILED", str(exc)))
 
-    app_dsn = settings.outlook_ledger_database_url or _role_dsn(
-        settings.database_url, role_name, role_pw
-    )
     app_store = None
     app_conn = None
     try:
@@ -92,7 +93,11 @@ def main() -> int:
             }
         )
         opened_store, open_err = _open_store(app_settings)
-        if open_err or not isinstance(opened_store, PostgresStore) or opened_store.ledger_conn is None:
+        if (
+            open_err
+            or not isinstance(opened_store, PostgresStore)
+            or opened_store.ledger_conn is None
+        ):
             raise RuntimeError(
                 opened_store.ledger_conn_error
                 if isinstance(opened_store, PostgresStore) and opened_store.ledger_conn_error

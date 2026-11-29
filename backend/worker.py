@@ -117,7 +117,7 @@ def _reconcile(store, provider, now: datetime) -> None:
     """Reconcile today's 1m candles and daily history for the active dashboard universe."""
     start = now - timedelta(hours=8)
     day_start = now - timedelta(days=260)
-    subs = active_subscriptions(store)
+    subs = active_subscriptions(store, provider)
     for token, (exchange, symbol) in subs.items():
         row = store.get(exchange, symbol)
         if row is None:

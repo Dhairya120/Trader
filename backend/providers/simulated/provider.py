@@ -37,6 +37,10 @@ _BASES: dict[str, Decimal] = {
 class SimulatedProvider:
     name = "simulated"
 
+    def volatility_index_symbol(self) -> tuple[str, str] | None:
+        """Simulated development provider has no live volatility index."""
+        return None
+
     def __init__(self) -> None:
         self._subscriptions: dict[int, tuple[str, str]] = {}
 

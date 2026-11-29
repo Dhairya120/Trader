@@ -55,6 +55,10 @@ class _RateLimiter:
 class KiteProvider:
     name = "kite"
 
+    def volatility_index_symbol(self) -> tuple[str, str] | None:
+        """Kite Connect exchange and tradingsymbol for India VIX."""
+        return ("NSE", "INDIA VIX")
+
     def __init__(
         self,
         api_key: str,

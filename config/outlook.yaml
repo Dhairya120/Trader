@@ -67,6 +67,7 @@ scorecard:
   edge_bootstrap_resamples: 2000
 
 volatility:
-  expected_range_source: "calibrated_trailing_atr"
+  expected_range_source: "raw_trailing_atr"
+  apply_atr_calibration: false
   har_shadow_only: true
 
