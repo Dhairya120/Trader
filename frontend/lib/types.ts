@@ -367,6 +367,42 @@ export type TradeSetup = {
   gap_risk: boolean;
   data_freshness: Freshness;
   analysis_at: string;
+  backtest_sample_size?: number | null;
+  validation_status?: string;
+};
+
+export type SetupValidationRule = {
+  style: "swing" | "intraday";
+  setup_type: string;
+  status: string;
+  enabled: boolean;
+  reason: string;
+  oos_sample_size: number;
+  min_sample_size: number;
+  oos_win_rate_pct?: number | null;
+  oos_win_rate_ci_95?: [number, number] | null;
+  oos_profit_factor?: number | null;
+  oos_profit_factor_ci_95?: [number, number] | null;
+  oos_max_drawdown_inr?: number;
+  oos_net_pnl_after_costs_inr?: number;
+  oos_expectancy_inr?: number | null;
+  oos_expectancy_ci_95?: [number, number] | null;
+};
+
+export type SetupValidationReport = {
+  status: string;
+  generated_at?: string;
+  data_source_notice?: string;
+  walk_forward_split_ratio?: number;
+  slippage_bps?: string;
+  swing_rules: SetupValidationRule[];
+  intraday_rules: SetupValidationRule[];
+  summary?: {
+    swing_total: number;
+    swing_enabled: number;
+    swing_disabled_unproven: number;
+    intraday_not_verified: number;
+  };
 };
 
 export type PaperTrade = {

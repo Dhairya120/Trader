@@ -381,6 +381,7 @@ class MemoryStore:
             "data_freshness": setup.data_freshness,
             "analysis_at": setup.analysis_at.isoformat(),
             "backtest_sample_size": setup.backtest_sample_size,
+            "validation_status": setup.validation_status,
         }
         self.trade_setups.insert(0, row)
         self.trade_setups = self.trade_setups[:100]

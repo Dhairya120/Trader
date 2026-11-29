@@ -80,6 +80,7 @@ class SetupEvaluation:
     data_freshness: str
     analysis_at: datetime
     backtest_sample_size: int | None = None
+    validation_status: str = "NOT VERIFIED"
 
 
 def evaluate_setup(
@@ -100,20 +101,50 @@ def evaluate_setup(
     now: datetime | None = None,
     backtest_sample_size: int | None = None,
     min_sample_size: int = 30,
+    rule_validation_report: dict | None = None,
+    allow_unproven: bool = False,
 ) -> SetupEvaluation:
     """Evaluate a single setup type deterministically without falling through on failure."""
+    from setups.validation import get_rule_validation_entry
+
     stamp = (now or datetime.now(IST)).astimezone(IST)
     clean = valid_bars(bars)
-    sample_note = _confidence_note(backtest_sample_size, min_sample_size)
+    val_entry = get_rule_validation_entry(style, setup_type, report=rule_validation_report)
+    if val_entry is not None:
+        v_status = str(val_entry.get("status") or "NOT VERIFIED")
+        v_reason = str(val_entry.get("reason") or "")
+        effective_n = (
+            val_entry.get("oos_sample_size")
+            if val_entry.get("oos_sample_size") is not None
+            else backtest_sample_size
+        )
+    else:
+        v_status = "NOT VERIFIED" if style == "intraday" else "RULE_DISABLED_UNPROVEN"
+        v_reason = (
+            "Intraday rules NOT VERIFIED pending ~3m real intraday history"
+            if style == "intraday"
+            else "No validation report proving positive out-of-sample expectancy"
+        )
+        effective_n = backtest_sample_size
+    sample_note = _confidence_note(effective_n, min_sample_size)
+    if v_status == "NOT VERIFIED":
+        sample_note = f"NOT VERIFIED — {v_reason}"
+    elif v_status == "RULE_DISABLED_UNPROVEN":
+        sample_note = f"RULE_DISABLED_UNPROVEN — {v_reason}"
 
     def _no_trade(reason: str, status: str = "NO_TRADE") -> SetupEvaluation:
+        reason_msg = (
+            reason
+            if reason.startswith("RULE_DISABLED_UNPROVEN")
+            else f"NO TRADE — {reason}"
+        )
         return SetupEvaluation(
             exchange=exchange,
             tradingsymbol=tradingsymbol,
             style=style,
             setup_type=setup_type,
             status=status,
-            no_trade_reason=f"NO TRADE — {reason}",
+            no_trade_reason=reason_msg,
             direction=None,
             entry_low=None,
             entry_high=None,
@@ -129,10 +160,16 @@ def evaluate_setup(
             supporting_indicators=[],
             invalidation=None,
             gap_risk=False,
-            facts={"session_state": session_state, "freshness": freshness, "bars": len(clean)},
+            facts={
+                "session_state": session_state,
+                "freshness": freshness,
+                "bars": len(clean),
+                "validation_status": v_status,
+            },
             data_freshness=freshness,
             analysis_at=stamp,
-            backtest_sample_size=backtest_sample_size,
+            backtest_sample_size=effective_n,
+            validation_status=v_status,
         )
 
     lock = evaluate_lockout(
@@ -150,15 +187,18 @@ def evaluate_setup(
     if open_positions_count >= risk_config.max_open_positions:
         return _no_trade(f"Max open positions ({risk_config.max_open_positions}) reached")
 
+    valid_setups = INTRADAY_SETUPS if style == "intraday" else SWING_SETUPS
+    if setup_type not in valid_setups:
+        return _no_trade(f"Unsupported {style} setup type '{setup_type}'")
+
+    if not allow_unproven and style == "swing" and v_status == "RULE_DISABLED_UNPROVEN":
+        return _no_trade(f"RULE_DISABLED_UNPROVEN — {v_reason}")
+
     if session_state not in {"OPEN", "SPECIAL_SESSION"}:
         return _no_trade(f"Session is {session_state}; actionable setups require OPEN session")
 
     if freshness != "LIVE":
         return _no_trade(f"Market conditions/data not LIVE (freshness={freshness})")
-
-    valid_setups = INTRADAY_SETUPS if style == "intraday" else SWING_SETUPS
-    if setup_type not in valid_setups:
-        return _no_trade(f"Unsupported {style} setup type '{setup_type}'")
 
     if len(clean) < 25:
         return _no_trade("Market conditions are not favorable (insufficient bar history)")
@@ -251,10 +291,12 @@ def evaluate_setup(
             "max_loss_inr": str(sized.max_loss_inr),
             "gap_risk": gap_risk,
             "volume_freshness": vol_freshness,
+            "validation_status": v_status,
         },
         data_freshness=freshness,
         analysis_at=stamp,
-        backtest_sample_size=backtest_sample_size,
+        backtest_sample_size=effective_n,
+        validation_status=v_status,
     )
 
 

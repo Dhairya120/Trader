@@ -1,0 +1,448 @@
+{
+  "generated_at": "2026-11-29T12:07:26.269864+00:00",
+  "data_source_notice": "Evaluated on unofficial data/research/ daily CSVs (NIFTY 50, NIFTY BANK, SENSEX) with full config/costs.yaml statutory charges + 5 bps slippage and next-bar open fill.",
+  "walk_forward_split_ratio": 0.7,
+  "min_sample_size": 30,
+  "bootstrap_resamples": 2000,
+  "block_size": 5,
+  "costs_verified_on": "2026-11-28",
+  "slippage_bps": "5",
+  "instruments": [
+    {
+      "tradingsymbol": "NIFTY 50",
+      "exchange": "NSE",
+      "span": "2021-11-29..2026-11-27 (1235 bars)",
+      "warnings": []
+    },
+    {
+      "tradingsymbol": "NIFTY BANK",
+      "exchange": "NSE",
+      "span": "2021-11-29..2026-11-27 (1234 bars)",
+      "warnings": []
+    },
+    {
+      "tradingsymbol": "SENSEX",
+      "exchange": "BSE",
+      "span": "2021-11-29..2026-11-27 (1233 bars)",
+      "warnings": [
+        "1 non-holiday weekday gaps in SENSEX_daily.csv: 2024-01-01"
+      ]
+    }
+  ],
+  "swing_rules": [
+    {
+      "style": "swing",
+      "setup_type": "sr_breakout",
+      "status": "RULE_DISABLED_UNPROVEN",
+      "enabled": false,
+      "reason": "OOS sample size 0 < required 30",
+      "in_sample_sample_size": 0,
+      "oos_sample_size": 0,
+      "min_sample_size": 30,
+      "oos_win_rate_pct": null,
+      "oos_win_rate_ci_95": null,
+      "oos_profit_factor": null,
+      "oos_profit_factor_ci_95": null,
+      "oos_max_drawdown_inr": 0.0,
+      "oos_net_pnl_after_costs_inr": 0,
+      "oos_expectancy_inr": null,
+      "oos_expectancy_ci_95": null,
+      "per_instrument": [
+        {
+          "exchange": "NSE",
+          "tradingsymbol": "NIFTY 50",
+          "span": "2021-11-29..2026-11-27 (1235 bars)",
+          "in_sample_trades": 0,
+          "in_sample_net_pnl_inr": 0.0,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        },
+        {
+          "exchange": "NSE",
+          "tradingsymbol": "NIFTY BANK",
+          "span": "2021-11-29..2026-11-27 (1234 bars)",
+          "in_sample_trades": 0,
+          "in_sample_net_pnl_inr": 0.0,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        },
+        {
+          "exchange": "BSE",
+          "tradingsymbol": "SENSEX",
+          "span": "2021-11-29..2026-11-27 (1233 bars)",
+          "in_sample_trades": 0,
+          "in_sample_net_pnl_inr": 0.0,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        }
+      ]
+    },
+    {
+      "style": "swing",
+      "setup_type": "trend_continuation",
+      "status": "RULE_DISABLED_UNPROVEN",
+      "enabled": false,
+      "reason": "OOS sample size 11 < required 30",
+      "in_sample_sample_size": 35,
+      "oos_sample_size": 11,
+      "min_sample_size": 30,
+      "oos_win_rate_pct": 27.27,
+      "oos_win_rate_ci_95": [
+        9.09,
+        63.64
+      ],
+      "oos_profit_factor": 0.503,
+      "oos_profit_factor_ci_95": [
+        0.09,
+        2.08
+      ],
+      "oos_max_drawdown_inr": 3527.58,
+      "oos_net_pnl_after_costs_inr": -3004.58,
+      "oos_expectancy_inr": -273.14,
+      "oos_expectancy_ci_95": [
+        -693.24,
+        343.01
+      ],
+      "per_instrument": [
+        {
+          "exchange": "NSE",
+          "tradingsymbol": "NIFTY 50",
+          "span": "2021-11-29..2026-11-27 (1235 bars)",
+          "in_sample_trades": 22,
+          "in_sample_net_pnl_inr": 2331.76,
+          "oos_trades": 11,
+          "oos_win_rate_pct": 27.27,
+          "oos_profit_factor": 0.5,
+          "oos_max_drawdown_inr": 3527.58,
+          "oos_net_pnl_inr": -3004.58
+        },
+        {
+          "exchange": "NSE",
+          "tradingsymbol": "NIFTY BANK",
+          "span": "2021-11-29..2026-11-27 (1234 bars)",
+          "in_sample_trades": 13,
+          "in_sample_net_pnl_inr": -2541.92,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        },
+        {
+          "exchange": "BSE",
+          "tradingsymbol": "SENSEX",
+          "span": "2021-11-29..2026-11-27 (1233 bars)",
+          "in_sample_trades": 0,
+          "in_sample_net_pnl_inr": 0.0,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        }
+      ]
+    },
+    {
+      "style": "swing",
+      "setup_type": "pullback",
+      "status": "RULE_DISABLED_UNPROVEN",
+      "enabled": false,
+      "reason": "OOS sample size 3 < required 30",
+      "in_sample_sample_size": 20,
+      "oos_sample_size": 3,
+      "min_sample_size": 30,
+      "oos_win_rate_pct": 66.67,
+      "oos_win_rate_ci_95": [
+        0.0,
+        100.0
+      ],
+      "oos_profit_factor": 3.904,
+      "oos_profit_factor_ci_95": [
+        0.0,
+        5.11
+      ],
+      "oos_max_drawdown_inr": 565.13,
+      "oos_net_pnl_after_costs_inr": 1640.95,
+      "oos_expectancy_inr": 546.98,
+      "oos_expectancy_ci_95": [
+        -565.13,
+        1443.65
+      ],
+      "per_instrument": [
+        {
+          "exchange": "NSE",
+          "tradingsymbol": "NIFTY 50",
+          "span": "2021-11-29..2026-11-27 (1235 bars)",
+          "in_sample_trades": 12,
+          "in_sample_net_pnl_inr": -3881.64,
+          "oos_trades": 3,
+          "oos_win_rate_pct": 66.67,
+          "oos_profit_factor": 3.9,
+          "oos_max_drawdown_inr": 565.13,
+          "oos_net_pnl_inr": 1640.95
+        },
+        {
+          "exchange": "NSE",
+          "tradingsymbol": "NIFTY BANK",
+          "span": "2021-11-29..2026-11-27 (1234 bars)",
+          "in_sample_trades": 8,
+          "in_sample_net_pnl_inr": 2306.33,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        },
+        {
+          "exchange": "BSE",
+          "tradingsymbol": "SENSEX",
+          "span": "2021-11-29..2026-11-27 (1233 bars)",
+          "in_sample_trades": 0,
+          "in_sample_net_pnl_inr": 0.0,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        }
+      ]
+    },
+    {
+      "style": "swing",
+      "setup_type": "momentum",
+      "status": "RULE_DISABLED_UNPROVEN",
+      "enabled": false,
+      "reason": "OOS sample size 6 < required 30",
+      "in_sample_sample_size": 32,
+      "oos_sample_size": 6,
+      "min_sample_size": 30,
+      "oos_win_rate_pct": 33.33,
+      "oos_win_rate_ci_95": [
+        0.0,
+        66.67
+      ],
+      "oos_profit_factor": 0.478,
+      "oos_profit_factor_ci_95": [
+        0.0,
+        2.57
+      ],
+      "oos_max_drawdown_inr": 2424.04,
+      "oos_net_pnl_after_costs_inr": -1668.75,
+      "oos_expectancy_inr": -278.12,
+      "oos_expectancy_ci_95": [
+        -860.54,
+        311.86
+      ],
+      "per_instrument": [
+        {
+          "exchange": "NSE",
+          "tradingsymbol": "NIFTY 50",
+          "span": "2021-11-29..2026-11-27 (1235 bars)",
+          "in_sample_trades": 14,
+          "in_sample_net_pnl_inr": -1104.35,
+          "oos_trades": 6,
+          "oos_win_rate_pct": 33.33,
+          "oos_profit_factor": 0.48,
+          "oos_max_drawdown_inr": 2424.04,
+          "oos_net_pnl_inr": -1668.75
+        },
+        {
+          "exchange": "NSE",
+          "tradingsymbol": "NIFTY BANK",
+          "span": "2021-11-29..2026-11-27 (1234 bars)",
+          "in_sample_trades": 18,
+          "in_sample_net_pnl_inr": 1156.82,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        },
+        {
+          "exchange": "BSE",
+          "tradingsymbol": "SENSEX",
+          "span": "2021-11-29..2026-11-27 (1233 bars)",
+          "in_sample_trades": 0,
+          "in_sample_net_pnl_inr": 0.0,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        }
+      ]
+    },
+    {
+      "style": "swing",
+      "setup_type": "reversal",
+      "status": "RULE_DISABLED_UNPROVEN",
+      "enabled": false,
+      "reason": "OOS sample size 12 < required 30",
+      "in_sample_sample_size": 96,
+      "oos_sample_size": 12,
+      "min_sample_size": 30,
+      "oos_win_rate_pct": 41.67,
+      "oos_win_rate_ci_95": [
+        16.67,
+        58.33
+      ],
+      "oos_profit_factor": 1.152,
+      "oos_profit_factor_ci_95": [
+        0.51,
+        2.58
+      ],
+      "oos_max_drawdown_inr": 1830.33,
+      "oos_net_pnl_after_costs_inr": 757.4,
+      "oos_expectancy_inr": 63.12,
+      "oos_expectancy_ci_95": [
+        -247.77,
+        438.29
+      ],
+      "per_instrument": [
+        {
+          "exchange": "NSE",
+          "tradingsymbol": "NIFTY 50",
+          "span": "2021-11-29..2026-11-27 (1235 bars)",
+          "in_sample_trades": 42,
+          "in_sample_net_pnl_inr": -7828.85,
+          "oos_trades": 12,
+          "oos_win_rate_pct": 41.67,
+          "oos_profit_factor": 1.15,
+          "oos_max_drawdown_inr": 1830.33,
+          "oos_net_pnl_inr": 757.4
+        },
+        {
+          "exchange": "NSE",
+          "tradingsymbol": "NIFTY BANK",
+          "span": "2021-11-29..2026-11-27 (1234 bars)",
+          "in_sample_trades": 54,
+          "in_sample_net_pnl_inr": 948.61,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        },
+        {
+          "exchange": "BSE",
+          "tradingsymbol": "SENSEX",
+          "span": "2021-11-29..2026-11-27 (1233 bars)",
+          "in_sample_trades": 0,
+          "in_sample_net_pnl_inr": 0.0,
+          "oos_trades": 0,
+          "oos_win_rate_pct": null,
+          "oos_profit_factor": null,
+          "oos_max_drawdown_inr": 0.0,
+          "oos_net_pnl_inr": 0.0
+        }
+      ]
+    }
+  ],
+  "intraday_rules": [
+    {
+      "style": "intraday",
+      "setup_type": "opening_range_breakout",
+      "status": "NOT VERIFIED",
+      "enabled": true,
+      "reason": "Real intraday history unavailable (awaiting Groww API key ~3m intraday bars).",
+      "oos_sample_size": 0,
+      "min_sample_size": 30
+    },
+    {
+      "style": "intraday",
+      "setup_type": "first_15m_range",
+      "status": "NOT VERIFIED",
+      "enabled": true,
+      "reason": "Real intraday history unavailable (awaiting Groww API key ~3m intraday bars).",
+      "oos_sample_size": 0,
+      "min_sample_size": 30
+    },
+    {
+      "style": "intraday",
+      "setup_type": "vwap_breakout",
+      "status": "NOT VERIFIED",
+      "enabled": true,
+      "reason": "Real intraday history unavailable (awaiting Groww API key ~3m intraday bars).",
+      "oos_sample_size": 0,
+      "min_sample_size": 30
+    },
+    {
+      "style": "intraday",
+      "setup_type": "sr_breakout",
+      "status": "NOT VERIFIED",
+      "enabled": true,
+      "reason": "Real intraday history unavailable (awaiting Groww API key ~3m intraday bars).",
+      "oos_sample_size": 0,
+      "min_sample_size": 30
+    },
+    {
+      "style": "intraday",
+      "setup_type": "trend_continuation",
+      "status": "NOT VERIFIED",
+      "enabled": true,
+      "reason": "Real intraday history unavailable (awaiting Groww API key ~3m intraday bars).",
+      "oos_sample_size": 0,
+      "min_sample_size": 30
+    },
+    {
+      "style": "intraday",
+      "setup_type": "pullback",
+      "status": "NOT VERIFIED",
+      "enabled": true,
+      "reason": "Real intraday history unavailable (awaiting Groww API key ~3m intraday bars).",
+      "oos_sample_size": 0,
+      "min_sample_size": 30
+    },
+    {
+      "style": "intraday",
+      "setup_type": "momentum",
+      "status": "NOT VERIFIED",
+      "enabled": true,
+      "reason": "Real intraday history unavailable (awaiting Groww API key ~3m intraday bars).",
+      "oos_sample_size": 0,
+      "min_sample_size": 30
+    },
+    {
+      "style": "intraday",
+      "setup_type": "volume_breakout",
+      "status": "NOT VERIFIED",
+      "enabled": true,
+      "reason": "Real intraday history unavailable (awaiting Groww API key ~3m intraday bars).",
+      "oos_sample_size": 0,
+      "min_sample_size": 30
+    },
+    {
+      "style": "intraday",
+      "setup_type": "reversal",
+      "status": "NOT VERIFIED",
+      "enabled": true,
+      "reason": "Real intraday history unavailable (awaiting Groww API key ~3m intraday bars).",
+      "oos_sample_size": 0,
+      "min_sample_size": 30
+    },
+    {
+      "style": "intraday",
+      "setup_type": "gap_up_down",
+      "status": "NOT VERIFIED",
+      "enabled": true,
+      "reason": "Real intraday history unavailable (awaiting Groww API key ~3m intraday bars).",
+      "oos_sample_size": 0,
+      "min_sample_size": 30
+    }
+  ],
+  "summary": {
+    "swing_total": 5,
+    "swing_enabled": 0,
+    "swing_disabled_unproven": 5,
+    "intraday_not_verified": 10
+  }
+}

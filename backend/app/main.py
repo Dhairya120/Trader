@@ -71,6 +71,7 @@ from setups.engine import (
     RiskConfigData,
     evaluate_setup,
 )
+from setups.validation import load_setup_validation_report
 
 from app.config import Settings
 from app.crypto import decrypt_token, encrypt_token
@@ -735,8 +736,16 @@ def create_app(
             "intraday_types": list(INTRADAY_SETUPS),
             "swing_types": list(SWING_SETUPS),
             "swing_horizons": list(SWING_HORIZONS),
+            "validation": load_setup_validation_report(),
             "setups": app.state.store.list_trade_setups(),
         }
+
+    @app.get("/api/setups/validation")
+    def setups_validation():
+        rep = load_setup_validation_report()
+        if rep is None:
+            return {"status": "UNAVAILABLE", "swing_rules": [], "intraday_rules": []}
+        return {"status": "OK", **rep}
 
     @app.post("/api/setups/evaluate")
     def evaluate_trade_setup(body: SetupEvalIn):

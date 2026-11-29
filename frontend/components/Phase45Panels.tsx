@@ -14,6 +14,7 @@ import {
   type RiskConfig,
   type RiskState,
   type ScenarioResponse,
+  type SetupValidationReport,
   type TradeSetup,
 } from "../lib/types";
 
@@ -53,6 +54,8 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
   const [setupStyle, setSetupStyle] = useState<"intraday" | "swing">("intraday");
   const [setupType, setSetupType] = useState("sr_breakout");
   const [setups, setSetups] = useState<TradeSetup[]>([]);
+  const [setupValidation, setSetupValidation] = useState<SetupValidationReport | null>(null);
+  const [showRuleValidation, setShowRuleValidation] = useState(true);
 
   const [trades, setTrades] = useState<PaperTrade[]>([]);
   const [paperStats, setPaperStats] = useState<PaperStats | null>(null);
@@ -73,13 +76,14 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
   const [corpStatus, setCorpStatus] = useState("");
 
   const loadAll = useCallback(async () => {
-    const [cfgRes, stRes, setupRes, paperRes, journalRes, btRes] = await Promise.allSettled([
+    const [cfgRes, stRes, setupRes, paperRes, journalRes, btRes, valRes] = await Promise.allSettled([
       fetchJson<RiskConfig>(`${API_URL}/api/risk/config`),
       fetchJson<RiskState>(`${API_URL}/api/risk/state`),
-      fetchJson<{ setups: TradeSetup[] }>(`${API_URL}/api/setups`),
+      fetchJson<{ setups: TradeSetup[]; validation?: SetupValidationReport | null }>(`${API_URL}/api/setups`),
       fetchJson<{ trades: PaperTrade[]; stats: PaperStats }>(`${API_URL}/api/paper/trades`),
       fetchJson<{ entries: JournalEntry[]; analytics: JournalAnalytics }>(`${API_URL}/api/journal`),
       fetchJson<{ runs: BacktestRun[] }>(`${API_URL}/api/backtests`),
+      fetchJson<SetupValidationReport>(`${API_URL}/api/setups/validation`),
     ]);
     if (cfgRes.status === "fulfilled") {
       const parsedCfg = cfgRes.value;
@@ -90,7 +94,11 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
       setMaxTradesInput(String(parsedCfg.max_trades_per_day));
     }
     if (stRes.status === "fulfilled") setRiskState(stRes.value);
-    if (setupRes.status === "fulfilled") setSetups(setupRes.value.setups ?? []);
+    if (setupRes.status === "fulfilled") {
+      setSetups(setupRes.value.setups ?? []);
+      if (setupRes.value.validation) setSetupValidation(setupRes.value.validation);
+    }
+    if (valRes.status === "fulfilled") setSetupValidation(valRes.value);
     if (paperRes.status === "fulfilled") {
       setTrades(paperRes.value.trades ?? []);
       setPaperStats(paperRes.value.stats);
@@ -445,12 +453,33 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
               onChange={(e) => setSetupType(e.target.value)}
               className="bg-ink px-2 py-1"
             >
-              {setupTypes.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
+              {setupTypes.map((st) => {
+                const ruleMeta = (
+                  setupStyle === "swing"
+                    ? setupValidation?.swing_rules
+                    : setupValidation?.intraday_rules
+                )?.find((r) => r.setup_type === st);
+                const suffix =
+                  ruleMeta?.status === "RULE_DISABLED_UNPROVEN"
+                    ? " [DISABLED]"
+                    : ruleMeta?.status === "NOT VERIFIED"
+                      ? " [NOT VERIFIED]"
+                      : "";
+                return (
+                  <option key={st} value={st}>
+                    {st}
+                    {suffix}
+                  </option>
+                );
+              })}
             </select>
+            <button
+              type="button"
+              onClick={() => setShowRuleValidation((p) => !p)}
+              className="border border-line px-2 py-1 text-muted hover:border-white"
+            >
+              {showRuleValidation ? "Hide OOS Audit" : "Rule Audit"}
+            </button>
             <button
               type="button"
               onClick={() => void evaluateCurrentSetup()}
@@ -460,6 +489,54 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
             </button>
           </div>
         </div>
+        {showRuleValidation && setupValidation ? (
+          <div className="mt-2 border border-line bg-ink p-2 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-muted">
+              <strong>
+                Rule Walk-Forward Gate ({setupStyle === "swing" ? "Real Daily CSVs" : "Intraday"})
+              </strong>
+              <span>
+                Swing: {setupValidation.summary?.swing_enabled ?? 0}/
+                {setupValidation.summary?.swing_total ?? 5} enabled · Intraday:{" "}
+                {setupValidation.summary?.intraday_not_verified ?? 10} NOT VERIFIED
+              </span>
+            </div>
+            {setupStyle === "swing" ? (
+              <div className="mt-1 space-y-1">
+                {setupValidation.swing_rules.map((r) => (
+                  <div
+                    key={r.setup_type}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t border-line/50 pt-1"
+                  >
+                    <span className="font-mono text-[10px]">{r.setup_type}</span>
+                    <span className="num text-[10px] text-muted">
+                      n={r.oos_sample_size} · WR {r.oos_win_rate_pct ?? "—"}% · PF{" "}
+                      {r.oos_profit_factor ?? "—"} · DD ₹{r.oos_max_drawdown_inr ?? 0} · Net ₹
+                      {r.oos_net_pnl_after_costs_inr ?? 0} · 95% CI{" "}
+                      {r.oos_expectancy_ci_95
+                        ? `[${r.oos_expectancy_ci_95[0]}, ${r.oos_expectancy_ci_95[1]}]`
+                        : "—"}
+                    </span>
+                    <span
+                      className={`border px-1 py-0.5 text-[9px] ${
+                        r.status === "VERIFIED_EDGE"
+                          ? "border-up text-up"
+                          : "border-down text-down"
+                      }`}
+                    >
+                      {r.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-1 text-amber-300">
+                All {setupValidation.intraday_rules.length} intraday rules are marked{" "}
+                <strong>NOT VERIFIED</strong> until ~3 months of real intraday data arrives.
+              </p>
+            )}
+          </div>
+        ) : null}
         <div className="mt-2 max-h-52 space-y-2 overflow-y-auto">
           {setups.slice(0, 4).map((s) => (
             <div key={s.id} className="border border-line bg-ink p-2">
@@ -467,9 +544,16 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                 <span>
                   {s.exchange}:{s.tradingsymbol} · {s.setup_type} ({s.style})
                 </span>
-                <span className={s.status === "actionable" ? "text-up" : "text-amber-300"}>
-                  {s.status}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {s.validation_status ? (
+                    <span className="border border-line px-1 py-0.5 text-[9px] text-muted">
+                      {s.validation_status}
+                    </span>
+                  ) : null}
+                  <span className={s.status === "actionable" ? "text-up" : "text-amber-300"}>
+                    {s.status}
+                  </span>
+                </div>
               </div>
               {s.status === "actionable" ? (
                 <div className="mt-1 space-y-1">
