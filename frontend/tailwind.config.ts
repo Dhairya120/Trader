@@ -5,12 +5,17 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        ink: "#0c0e12",
-        panel: "#14181f",
-        line: "#2a3140",
-        muted: "#8b97a8",
-        up: "#3dd68c",
-        down: "#f07178",
+        ink: "#060911",
+        panel: "rgba(255, 255, 255, 0.035)",
+        line: "rgba(255, 255, 255, 0.09)",
+        muted: "#94a3b8",
+        up: "#34d399",
+        down: "#f87171",
+        accent: "#38bdf8",
+      },
+      borderRadius: {
+        xl: "0.875rem",
+        "2xl": "1.125rem",
       },
     },
   },

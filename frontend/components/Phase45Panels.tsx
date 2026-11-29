@@ -333,21 +333,23 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
   const setupTypes = setupStyle === "intraday" ? INTRADAY_LIST : SWING_LIST;
 
   return (
-    <section className="grid gap-3 px-4 pb-8 lg:grid-cols-2">
-      <div className="border border-line bg-panel p-3 text-xs">
-        <div className="flex items-center justify-between border-b border-line pb-2">
-          <strong className="uppercase tracking-wide text-muted">
+    <section className="grid gap-4 px-4 pb-6 lg:grid-cols-2">
+      <div className="glass-panel p-4 text-xs">
+        <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+          <strong className="uppercase tracking-widest text-white/60">
             Risk Engine & Daily Lockout
           </strong>
           <span
-            className={`border px-1.5 py-0.5 text-[10px] ${
-              riskState?.can_trade ? "border-up text-up" : "border-down text-down"
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+              riskState?.can_trade
+                ? "border-up/40 bg-up/10 text-up"
+                : "border-down/40 bg-down/10 text-down"
             }`}
           >
             {riskState?.state ?? "TRADING"}
           </span>
         </div>
-        <div className="mt-2 flex flex-wrap gap-3 text-muted">
+        <div className="mt-3 flex flex-wrap gap-3 text-white/55">
           <span>
             Realized loss: ₹{riskState?.realized_loss_inr ?? "0"} / ₹
             {riskState?.max_daily_loss_inr ?? "2000"}
@@ -360,83 +362,86 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
             Costs verified: {riskConfig?.costs_verified_on ?? "UNVERIFIED"}
           </span>
         </div>
-        <form onSubmit={saveRiskConfig} className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <form onSubmit={saveRiskConfig} className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           <label className="block">
-            <span className="text-[10px] text-muted">Capital (₹)</span>
+            <span className="text-[10px] text-white/50">Capital (₹)</span>
             <input
               value={capitalInput}
               onChange={(e) => setCapitalInput(e.target.value)}
-              className="num mt-0.5 w-full bg-ink px-2 py-1"
+              className="num glass-input mt-1 w-full px-2.5 py-1.5"
             />
           </label>
           <label className="block">
-            <span className="text-[10px] text-muted">Risk / trade (%)</span>
+            <span className="text-[10px] text-white/50">Risk / trade (%)</span>
             <input
               value={riskPctInput}
               onChange={(e) => setRiskPctInput(e.target.value)}
-              className="num mt-0.5 w-full bg-ink px-2 py-1"
+              className="num glass-input mt-1 w-full px-2.5 py-1.5"
             />
           </label>
           <label className="block">
-            <span className="text-[10px] text-muted">Max daily loss (₹)</span>
+            <span className="text-[10px] text-white/50">Max daily loss (₹)</span>
             <input
               value={dailyLossInput}
               onChange={(e) => setDailyLossInput(e.target.value)}
-              className="num mt-0.5 w-full bg-ink px-2 py-1"
+              className="num glass-input mt-1 w-full px-2.5 py-1.5"
             />
           </label>
           <label className="block">
-            <span className="text-[10px] text-muted">Max trades/day</span>
-            <div className="mt-0.5 flex gap-1">
+            <span className="text-[10px] text-white/50">Max trades/day</span>
+            <div className="mt-1 flex gap-1.5">
               <input
                 value={maxTradesInput}
                 onChange={(e) => setMaxTradesInput(e.target.value)}
-                className="num w-full bg-ink px-2 py-1"
+                className="num glass-input w-full px-2.5 py-1.5"
               />
-              <button type="submit" className="border border-line px-2">
+              <button type="submit" className="glass-btn px-2.5 py-1.5 font-medium">
                 Save
               </button>
             </div>
           </label>
         </form>
-        <form onSubmit={calcSize} className="mt-3 flex flex-wrap items-end gap-2 border-t border-line pt-2">
+        <form
+          onSubmit={calcSize}
+          className="mt-3 flex flex-wrap items-end gap-2 border-t border-white/[0.08] pt-3"
+        >
           <label>
-            <span className="block text-[10px] text-muted">Entry</span>
+            <span className="block text-[10px] text-white/50">Entry</span>
             <input
               value={sizeEntry}
               onChange={(e) => setSizeEntry(e.target.value)}
-              className="num w-20 bg-ink px-2 py-1"
+              className="num glass-input mt-0.5 w-20 px-2.5 py-1.5"
             />
           </label>
           <label>
-            <span className="block text-[10px] text-muted">Stop</span>
+            <span className="block text-[10px] text-white/50">Stop</span>
             <input
               value={sizeStop}
               onChange={(e) => setSizeStop(e.target.value)}
-              className="num w-20 bg-ink px-2 py-1"
+              className="num glass-input mt-0.5 w-20 px-2.5 py-1.5"
             />
           </label>
           <label>
-            <span className="block text-[10px] text-muted">Target</span>
+            <span className="block text-[10px] text-white/50">Target</span>
             <input
               value={sizeTarget}
               onChange={(e) => setSizeTarget(e.target.value)}
-              className="num w-20 bg-ink px-2 py-1"
+              className="num glass-input mt-0.5 w-20 px-2.5 py-1.5"
             />
           </label>
-          <button type="submit" className="border border-line px-2 py-1">
+          <button type="submit" className="glass-btn px-3 py-1.5 font-medium">
             Size trade
           </button>
           {sizeResult ? <span className="num text-amber-300">{sizeResult}</span> : null}
         </form>
       </div>
 
-      <div className="border border-line bg-panel p-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-          <strong className="uppercase tracking-wide text-muted">
+      <div className="glass-panel p-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+          <strong className="uppercase tracking-widest text-white/60">
             Deterministic Trade Setups
           </strong>
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             <select
               value={setupStyle}
               onChange={(e) => {
@@ -444,15 +449,15 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                 setSetupStyle(next);
                 setSetupType(next === "intraday" ? "sr_breakout" : "trend_continuation");
               }}
-              className="bg-ink px-2 py-1"
+              className="glass-input px-2.5 py-1"
             >
-              <option value="intraday">Intraday</option>
-              <option value="swing">Swing</option>
+              <option value="intraday" className="bg-[#0a101d]">Intraday</option>
+              <option value="swing" className="bg-[#0a101d]">Swing</option>
             </select>
             <select
               value={setupType}
               onChange={(e) => setSetupType(e.target.value)}
-              className="bg-ink px-2 py-1"
+              className="glass-input px-2.5 py-1"
             >
               {setupTypes.map((st) => {
                 const ruleMeta = (
@@ -467,7 +472,7 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                       ? " [NOT VERIFIED]"
                       : "";
                 return (
-                  <option key={st} value={st}>
+                  <option key={st} value={st} className="bg-[#0a101d]">
                     {st}
                     {suffix}
                   </option>
@@ -477,23 +482,23 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
             <button
               type="button"
               onClick={() => setShowRuleValidation((p) => !p)}
-              className="border border-line px-2 py-1 text-muted hover:border-white"
+              className="glass-btn px-2.5 py-1 text-white/60"
             >
               {showRuleValidation ? "Hide OOS Audit" : "Rule Audit"}
             </button>
             <button
               type="button"
               onClick={() => void evaluateCurrentSetup()}
-              className="border border-line px-2 py-1 hover:border-white"
+              className="glass-pill-active rounded-lg px-3 py-1 font-medium transition-all hover:brightness-110"
             >
               Evaluate
             </button>
           </div>
         </div>
         {showRuleValidation && setupValidation ? (
-          <div className="mt-2 border border-line bg-ink p-2 text-[11px]">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-muted">
-              <strong>
+          <div className="glass-card mt-3 p-3 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-white/55">
+              <strong className="text-white/80">
                 Rule Walk-Forward Gate ({setupStyle === "swing" ? "Real Daily CSVs" : "Intraday"})
               </strong>
               <span>
@@ -503,14 +508,14 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
               </span>
             </div>
             {setupStyle === "swing" ? (
-              <div className="mt-1 space-y-1">
+              <div className="mt-2 space-y-1.5">
                 {setupValidation.swing_rules.map((r) => (
                   <div
                     key={r.setup_type}
-                    className="flex flex-wrap items-center justify-between gap-2 border-t border-line/50 pt-1"
+                    className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-1.5"
                   >
-                    <span className="font-mono text-[10px]">{r.setup_type}</span>
-                    <span className="num text-[10px] text-muted">
+                    <span className="font-mono text-[10px] text-white/85">{r.setup_type}</span>
+                    <span className="num text-[10px] text-white/50">
                       n={r.oos_sample_size} · WR {r.oos_win_rate_pct ?? "—"}% · PF{" "}
                       {r.oos_profit_factor ?? "—"} · DD ₹{r.oos_max_drawdown_inr ?? 0} · Net ₹
                       {r.oos_net_pnl_after_costs_inr ?? 0} · 95% CI{" "}
@@ -519,10 +524,10 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                         : "—"}
                     </span>
                     <span
-                      className={`border px-1 py-0.5 text-[9px] ${
+                      className={`rounded-full border px-1.5 py-0.5 text-[9px] ${
                         r.status === "VERIFIED_EDGE"
-                          ? "border-up text-up"
-                          : "border-down text-down"
+                          ? "border-up/40 bg-up/10 text-up"
+                          : "border-down/40 bg-down/10 text-down"
                       }`}
                     >
                       {r.status}
@@ -531,23 +536,23 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                 ))}
               </div>
             ) : (
-              <p className="mt-1 text-amber-300">
+              <p className="mt-1.5 text-amber-300">
                 All {setupValidation.intraday_rules.length} intraday rules are marked{" "}
                 <strong>NOT VERIFIED</strong> until ~3 months of real intraday data arrives.
               </p>
             )}
           </div>
         ) : null}
-        <div className="mt-2 max-h-52 space-y-2 overflow-y-auto">
+        <div className="mt-3 max-h-52 space-y-2 overflow-y-auto pr-1">
           {setups.slice(0, 4).map((s) => (
-            <div key={s.id} className="border border-line bg-ink p-2">
+            <div key={s.id} className="glass-card p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>
+                <span className="font-medium text-white/90">
                   {s.exchange}:{s.tradingsymbol} · {s.setup_type} ({s.style})
                 </span>
                 <div className="flex items-center gap-1.5">
                   {s.validation_status ? (
-                    <span className="border border-line px-1 py-0.5 text-[9px] text-muted">
+                    <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[9px] text-white/55">
                       {s.validation_status}
                     </span>
                   ) : null}
@@ -557,19 +562,19 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                 </div>
               </div>
               {s.status === "actionable" ? (
-                <div className="mt-1 space-y-1">
-                  <div className="num">
+                <div className="mt-1.5 space-y-1.5">
+                  <div className="num text-white/90">
                     {s.direction?.toUpperCase()} · Entry {s.entry_low}–{s.entry_high} · Stop{" "}
                     {s.stop_loss} · T1 {s.target_1} · R:R {s.reward_risk} · Qty {s.quantity}
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-muted">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-white/55">
                     <span>{s.confidence_note}</span>
                     <div className="flex items-center gap-1.5">
                       {onSelectSetup ? (
                         <button
                           type="button"
                           onClick={() => onSelectSetup(s)}
-                          className="border border-accent/60 px-2 py-0.5 text-white hover:border-accent"
+                          className="glass-pill-active rounded-lg px-2.5 py-0.5 text-white"
                         >
                           Chart Overlay
                         </button>
@@ -577,7 +582,7 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                       <button
                         type="button"
                         onClick={() => void openPaperFromSetup(s)}
-                        className="border border-line px-2 py-0.5 text-white hover:border-white"
+                        className="glass-btn px-2.5 py-0.5"
                       >
                         Paper Trade
                       </button>
@@ -585,24 +590,24 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                   </div>
                 </div>
               ) : (
-                <p className="mt-1 text-muted">{s.no_trade_reason}</p>
+                <p className="mt-1.5 text-white/50">{s.no_trade_reason}</p>
               )}
             </div>
           ))}
           {setups.length === 0 ? (
-            <p className="text-muted">
-              Click Evaluate to run deterministic setup rules on the selected symbol.
+            <p className="text-white/45">
+              Select a symbol &amp; click <strong>Evaluate</strong> to compute deterministic entry, stop, and target levels.
             </p>
           ) : null}
         </div>
       </div>
 
-      <div className="border border-line bg-panel p-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-          <strong className="uppercase tracking-wide text-muted">
+      <div className="glass-panel p-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+          <strong className="uppercase tracking-widest text-white/60">
             Paper Trading & Journal
           </strong>
-          <span className="num text-muted">
+          <span className="num text-white/55">
             Open: {paperStats?.open_count ?? 0} · Closed: {paperStats?.closed_count ?? 0}/
             {paperStats?.min_trusted_trades ?? 30} · WR:{" "}
             {paperStats?.win_rate ? `${paperStats.win_rate}%` : "—"} · Net ₹
@@ -610,25 +615,25 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
           </span>
         </div>
         {paperError ? <p className="mt-2 text-down">{paperError}</p> : null}
-        <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+        <div className="mt-3 max-h-40 space-y-1.5 overflow-y-auto pr-1">
           {trades.map((t) => (
-            <div key={t.id} className="flex items-center justify-between border border-line bg-ink p-2">
+            <div key={t.id} className="glass-card flex items-center justify-between p-2.5">
               <div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="num">
+                  <span className="num text-white/90">
                     {t.exchange}:{t.tradingsymbol} {t.direction} {t.quantity} @ {t.entry_price}
                   </span>
                   <span
-                    className={`border px-1 py-0.5 text-[10px] ${
+                    className={`rounded-full border px-2 py-0.5 text-[10px] ${
                       t.price_source === "LIVE"
-                        ? "border-up/40 text-up"
-                        : "border-amber-400/50 bg-amber-950/40 text-amber-300"
+                        ? "border-up/40 bg-up/10 text-up"
+                        : "border-amber-400/40 bg-amber-400/10 text-amber-300"
                     }`}
                   >
                     {t.price_source === "LIVE" ? "LIVE" : `SIMULATED (${t.price_source})`}
                   </span>
                 </div>
-                <div className="text-[10px] text-muted">
+                <div className="mt-0.5 text-[10px] text-white/50">
                   setup={t.setup_type} · status={t.status}{" "}
                   {t.pnl_inr ? `· P&L ₹${t.pnl_inr}` : ""}
                   {t.unrealized_pnl_inr ? `· MTM ₹${t.unrealized_pnl_inr}` : ""}
@@ -638,7 +643,7 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                 <button
                   type="button"
                   onClick={() => void closeTrade(t)}
-                  className="border border-line px-2 py-0.5 hover:border-white"
+                  className="glass-btn px-2.5 py-1"
                 >
                   Close
                 </button>
@@ -646,27 +651,27 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
             </div>
           ))}
           {trades.length === 0 ? (
-            <p className="text-muted">No paper trades recorded (requires LIVE prices).</p>
+            <p className="text-white/45">No paper trades recorded (requires LIVE prices).</p>
           ) : null}
         </div>
         {paperStats && paperStats.by_setup.length > 0 ? (
-          <div className="mt-3 border-t border-line pt-2">
-            <div className="mb-1 text-[11px] font-medium uppercase text-muted">
+          <div className="mt-3 border-t border-white/[0.08] pt-3">
+            <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-white/50">
               Per-Setup Paper Stats
             </div>
-            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {paperStats.by_setup.map((row) => (
                 <div
                   key={row.setup_type}
-                  className="flex items-center justify-between border border-line bg-ink px-2 py-1 text-[11px]"
+                  className="glass-card flex items-center justify-between px-2.5 py-1.5 text-[11px]"
                 >
                   <span>
                     {row.setup_type}{" "}
-                    <span className="text-muted">
+                    <span className="text-white/45">
                       ({row.closed_count} · {row.gate_label})
                     </span>
                   </span>
-                  <span className="num">
+                  <span className="num text-white/90">
                     WR {row.win_rate}% · ₹{row.net_pnl_inr}
                   </span>
                 </div>
@@ -674,29 +679,29 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
             </div>
           </div>
         ) : null}
-        <form onSubmit={addJournal} className="mt-3 flex flex-wrap gap-2 border-t border-line pt-2">
+        <form onSubmit={addJournal} className="mt-3 flex flex-wrap gap-2 border-t border-white/[0.08] pt-3">
           <input
             value={journalNotes}
             onChange={(e) => setJournalNotes(e.target.value)}
             placeholder="Journal observation / reason..."
-            className="flex-1 bg-ink px-2 py-1"
+            className="glass-input flex-1 px-2.5 py-1.5"
           />
           <input
             value={journalEmotion}
             onChange={(e) => setJournalEmotion(e.target.value)}
             placeholder="Emotion (calm/fomo/revenge)"
-            className="w-40 bg-ink px-2 py-1"
+            className="glass-input w-44 px-2.5 py-1.5"
           />
-          <button type="submit" className="border border-line px-2 py-1 hover:border-white">
+          <button type="submit" className="glass-btn px-3 py-1.5 font-medium">
             Log
           </button>
         </form>
         {analytics ? (
-          <div className="mt-3 space-y-2 border-t border-line pt-2">
+          <div className="mt-3 space-y-2 border-t border-white/[0.08] pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span className="text-muted">
+              <span className="text-white/55">
                 Discipline:{" "}
-                <strong className="num text-white">
+                <strong className="num text-white/95">
                   {analytics.discipline_score_pct ? `${analytics.discipline_score_pct}%` : "—"}
                 </strong>{" "}
                 · Entries: {analytics.total_journal_entries} · Overtrading days:{" "}
@@ -709,10 +714,10 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                     key={tab}
                     type="button"
                     onClick={() => setReportView(tab)}
-                    className={`border px-2 py-0.5 capitalize ${
+                    className={`rounded-lg px-2.5 py-1 capitalize transition-all ${
                       reportView === tab
-                        ? "border-accent bg-accent/20 text-white"
-                        : "border-line text-muted hover:text-white"
+                        ? "glass-pill-active"
+                        : "glass-btn text-white/55"
                     }`}
                   >
                     {tab}
@@ -722,11 +727,11 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
             </div>
 
             {reportView === "daily" ? (
-              <div className="max-h-32 space-y-1 overflow-y-auto">
+              <div className="max-h-32 space-y-1.5 overflow-y-auto pr-1">
                 {(analytics.daily_pnl ?? []).map((d) => (
                   <div
                     key={d.day}
-                    className="flex items-center justify-between border border-line bg-ink px-2 py-1 text-[11px]"
+                    className="glass-card flex items-center justify-between px-2.5 py-1.5 text-[11px]"
                   >
                     <span>{d.day}</span>
                     <span className="num">
@@ -738,17 +743,17 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                   </div>
                 ))}
                 {(analytics.daily_pnl ?? []).length === 0 ? (
-                  <p className="text-[11px] text-muted">No closed paper trades for daily P&L yet.</p>
+                  <p className="text-[11px] text-white/45">No closed paper trades for daily P&L yet.</p>
                 ) : null}
               </div>
             ) : null}
 
             {reportView === "weekly" ? (
-              <div className="max-h-32 space-y-1 overflow-y-auto">
+              <div className="max-h-32 space-y-1.5 overflow-y-auto pr-1">
                 {(analytics.weekly_pnl ?? []).map((w) => (
                   <div
                     key={w.week}
-                    className="flex items-center justify-between border border-line bg-ink px-2 py-1 text-[11px]"
+                    className="glass-card flex items-center justify-between px-2.5 py-1.5 text-[11px]"
                   >
                     <span>{w.week}</span>
                     <span className="num">
@@ -760,17 +765,17 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                   </div>
                 ))}
                 {(analytics.weekly_pnl ?? []).length === 0 ? (
-                  <p className="text-[11px] text-muted">No closed paper trades for weekly P&L yet.</p>
+                  <p className="text-[11px] text-white/45">No closed paper trades for weekly P&L yet.</p>
                 ) : null}
               </div>
             ) : null}
 
             {reportView === "monthly" ? (
-              <div className="max-h-32 space-y-1 overflow-y-auto">
+              <div className="max-h-32 space-y-1.5 overflow-y-auto pr-1">
                 {(analytics.monthly_pnl ?? []).map((m) => (
                   <div
                     key={m.month}
-                    className="flex items-center justify-between border border-line bg-ink px-2 py-1 text-[11px]"
+                    className="glass-card flex items-center justify-between px-2.5 py-1.5 text-[11px]"
                   >
                     <span>{m.month}</span>
                     <span className="num">
@@ -782,7 +787,7 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                   </div>
                 ))}
                 {(analytics.monthly_pnl ?? []).length === 0 ? (
-                  <p className="text-[11px] text-muted">No closed paper trades for monthly P&L yet.</p>
+                  <p className="text-[11px] text-white/45">No closed paper trades for monthly P&L yet.</p>
                 ) : null}
               </div>
             ) : null}
@@ -790,8 +795,10 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
             {reportView === "behavior" ? (
               <div className="space-y-2 text-[11px]">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <div className="border border-line bg-ink p-2">
-                    <div className="mb-1 text-muted uppercase">Strategy Leaderboard</div>
+                  <div className="glass-card p-2.5">
+                    <div className="mb-1 uppercase tracking-wider text-white/50">
+                      Strategy Leaderboard
+                    </div>
                     {analytics.best_strategies.map((s) => (
                       <div key={s.strategy} className="flex justify-between">
                         <span>{s.strategy}</span>
@@ -801,19 +808,24 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                       </div>
                     ))}
                     {analytics.best_strategies.length === 0 ? (
-                      <div className="text-muted">No strategy stats yet.</div>
+                      <div className="text-white/45">No strategy stats yet.</div>
                     ) : null}
                   </div>
-                  <div className="border border-line bg-ink p-2">
-                    <div className="mb-1 text-muted uppercase">Emotion Tags & Discipline</div>
+                  <div className="glass-card p-2.5">
+                    <div className="mb-1 uppercase tracking-wider text-white/50">
+                      Emotion Tags & Discipline
+                    </div>
                     <div className="flex flex-wrap gap-1">
                       {(analytics.emotion_breakdown ?? []).map((em) => (
-                        <span key={em.emotion} className="border border-line px-1.5 py-0.5">
+                        <span
+                          key={em.emotion}
+                          className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5"
+                        >
                           {em.emotion}: {em.entries}
                         </span>
                       ))}
                       {(analytics.emotion_breakdown ?? []).length === 0 ? (
-                        <span className="text-muted">No emotions logged yet.</span>
+                        <span className="text-white/45">No emotions logged yet.</span>
                       ) : null}
                     </div>
                     {analytics.overtrading_days.length > 0 ? (
@@ -824,17 +836,19 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                   </div>
                 </div>
                 {journal.length > 0 ? (
-                  <div className="border border-line bg-ink p-2">
-                    <div className="mb-1 text-muted uppercase">Recent Journal Logs</div>
+                  <div className="glass-card p-2.5">
+                    <div className="mb-1 uppercase tracking-wider text-white/50">
+                      Recent Journal Logs
+                    </div>
                     <div className="max-h-24 space-y-1 overflow-y-auto">
                       {journal.slice(0, 5).map((entry) => (
                         <div key={entry.id} className="flex flex-wrap justify-between gap-2">
-                          <span className="truncate">
+                          <span className="truncate text-white/80">
                             {entry.session_date} · {entry.tradingsymbol ?? "GENERAL"} —{" "}
                             {entry.notes ?? "—"}
                           </span>
                           {entry.emotional_notes ? (
-                            <span className="border border-line px-1 text-[10px] text-muted">
+                            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-white/55">
                               {entry.emotional_notes}
                             </span>
                           ) : null}
@@ -849,24 +863,24 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
         ) : null}
       </div>
 
-      <div className="border border-line bg-panel p-3 text-xs">
-        <div className="flex items-center justify-between border-b border-line pb-2">
-          <strong className="uppercase tracking-wide text-muted">
+      <div className="glass-panel p-4 text-xs">
+        <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+          <strong className="uppercase tracking-widest text-white/60">
             Walk-Forward Backtest & Empirical Scenarios
           </strong>
           <button
             type="button"
             onClick={() => void runBacktest()}
-            className="border border-line px-2 py-0.5 hover:border-white"
+            className="glass-btn px-3 py-1 font-medium"
           >
             Run Walk-Forward
           </button>
         </div>
-        <div className="mt-2 space-y-2">
+        <div className="mt-3 space-y-2.5">
           {backtests.slice(0, 2).map((run) => (
-            <div key={run.id} className="border border-line bg-ink p-2">
+            <div key={run.id} className="glass-card p-3">
               <div className="flex items-center justify-between">
-                <span>
+                <span className="font-medium text-white/90">
                   {run.tradingsymbol} · {run.strategy} (
                   {run.in_sample ? "In-Sample" : "Out-of-Sample"})
                 </span>
@@ -874,7 +888,7 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                   {run.verdict} ({run.sample_size}/{run.min_sample_size})
                 </span>
               </div>
-              <div className="num mt-1 text-muted">
+              <div className="num mt-1 text-white/55">
                 Net ₹{run.net_profit} · WR {run.win_rate ?? "—"}% · DD ₹{run.max_drawdown} · PF{" "}
                 {run.profit_factor ?? "—"}
               </div>
@@ -884,20 +898,20 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
             </div>
           ))}
           {scenarios ? (
-            <div className="border border-line bg-ink p-2">
+            <div className="glass-card p-3">
               <div className="flex items-center justify-between">
-                <span>
+                <span className="font-medium text-white/90">
                   Scenarios ({scenarios.tradingsymbol} · regime {scenarios.current_regime})
                 </span>
                 <span className={scenarios.status === "OK" ? "text-up" : "text-amber-300"}>
                   {scenarios.status} (n={scenarios.sample_size}/{scenarios.min_sample_size})
                 </span>
               </div>
-              <div className="mt-1 grid grid-cols-2 gap-1 sm:grid-cols-4">
+              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {scenarios.scenarios.map((sc) => (
-                  <div key={sc.scenario} className="border border-line p-1.5">
-                    <div className="text-[10px] text-muted">{sc.scenario}</div>
-                    <div className="num">
+                  <div key={sc.scenario} className="glass-card p-2">
+                    <div className="text-[10px] capitalize text-white/50">{sc.scenario}</div>
+                    <div className="num mt-0.5 text-white/95">
                       {sc.status === "OK" ? `${sc.probability_pct}%` : "INSUFFICIENT DATA"}
                     </div>
                   </div>
@@ -905,48 +919,48 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
               </div>
             </div>
           ) : selected ? (
-            <div className="border border-line bg-ink p-2 text-muted">
+            <div className="glass-card p-3 text-white/50">
               Scenarios unavailable for {selected.tradingsymbol} until historical candles are synced.
             </div>
           ) : null}
           {selected ? (
             <form
               onSubmit={(e) => void saveCorporateAction(e)}
-              className="flex flex-wrap items-center gap-1.5 border border-line bg-ink p-2 text-[11px]"
+              className="glass-card flex flex-wrap items-center gap-2 p-2.5 text-[11px]"
             >
-              <span className="text-muted">Corp Actions ({corpActions.length}):</span>
+              <span className="text-white/55">Corp Actions ({corpActions.length}):</span>
               <select
                 aria-label="Corporate action type"
                 value={corpType}
                 onChange={(e) => setCorpType(e.target.value as "split" | "bonus" | "dividend")}
-                className="bg-panel px-1.5 py-0.5"
+                className="glass-input px-2 py-1"
               >
-                <option value="split">split</option>
-                <option value="bonus">bonus</option>
-                <option value="dividend">dividend</option>
+                <option value="split" className="bg-[#0a101d]">split</option>
+                <option value="bonus" className="bg-[#0a101d]">bonus</option>
+                <option value="dividend" className="bg-[#0a101d]">dividend</option>
               </select>
               <input
                 type="date"
                 aria-label="Ex date"
                 value={corpDate}
                 onChange={(e) => setCorpDate(e.target.value)}
-                className="bg-panel px-1.5 py-0.5"
+                className="glass-input px-2 py-1"
               />
               <input
                 aria-label={corpType === "dividend" ? "Cash amount" : "Ratio numerator"}
                 value={corpRatioNum}
                 onChange={(e) => setCorpRatioNum(e.target.value)}
-                className="w-12 bg-panel px-1.5 py-0.5"
+                className="glass-input w-14 px-2 py-1"
               />
               {corpType !== "dividend" ? (
                 <input
                   aria-label="Ratio denominator"
                   value={corpRatioDen}
                   onChange={(e) => setCorpRatioDen(e.target.value)}
-                  className="w-12 bg-panel px-1.5 py-0.5"
+                  className="glass-input w-14 px-2 py-1"
                 />
               ) : null}
-              <button type="submit" className="border border-line px-2 py-0.5 hover:border-white">
+              <button type="submit" className="glass-btn px-2.5 py-1">
                 Add Action
               </button>
               {corpStatus ? <span className="text-up">{corpStatus}</span> : null}

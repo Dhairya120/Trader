@@ -77,6 +77,7 @@ export default function Dashboard() {
   const [activeSetup, setActiveSetup] = useState<TradeSetup | null>(null);
   const [alerts, setAlerts] = useState<AlertsPayload | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [showTips, setShowTips] = useState(false);
   const [toggles, setToggles] = useState({
     ema20: true,
     ema50: false,
@@ -456,10 +457,10 @@ export default function Dashboard() {
   const activeReport = overview?.reports[reportTab];
 
   return (
-    <main className="min-h-screen bg-ink">
+    <main className="min-h-screen text-white/90">
       {simulated ? <div className="watermark">SIMULATED</div> : null}
-      <header className="sticky top-0 z-30 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-ink px-4 py-2 text-sm">
-        <strong className="tracking-wide">TERMINAL</strong>
+      <header className="glass-header sticky top-0 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-xs">
+        <strong className="text-sm font-semibold tracking-wider text-white">TERMINAL</strong>
         <span
           className={
             session?.state === "OPEN" || session?.state === "SPECIAL_SESSION"
@@ -471,31 +472,33 @@ export default function Dashboard() {
         >
           {session?.label ?? "Session unavailable"}
         </span>
-        <span className="num text-muted">{clock} IST</span>
+        <span className="num text-white/50">{clock} IST</span>
         {status?.session_state ? (
           <span
-            className={`border px-1.5 py-0.5 text-[10px] ${
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
               status.session_state === "ACTIVE"
-                ? "border-up text-up"
+                ? "border-up/40 bg-up/10 text-up"
                 : status.session_state === "NOT_CONFIGURED"
-                  ? "border-amber-300 text-amber-300"
+                  ? "border-amber-300/40 bg-amber-400/10 text-amber-300"
                   : status.session_state === "ERROR"
-                    ? "border-down text-down"
-                    : "border-line text-muted"
+                    ? "border-down/40 bg-down/10 text-down"
+                    : "border-white/10 bg-white/5 text-white/55"
             }`}
           >
             {status.session_state}
           </span>
         ) : null}
-        <span className="text-muted">{status?.message ?? "Checking data session"}</span>
+        <span className="hidden text-white/50 sm:inline">
+          {status?.message ?? "Checking data session"}
+        </span>
         {status?.budget && status.budget.daily_limit > 0 ? (
-          <span className="num border border-line px-1.5 py-0.5 text-[10px] text-muted">
+          <span className="num rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-white/55">
             Budget {status.budget.daily_used}/{status.budget.daily_limit} ({status.budget.pct_used}
             %)
           </span>
         ) : null}
         {status?.subscription_caps && status.subscription_caps.dropped_count > 0 ? (
-          <span className="border border-amber-300 px-1.5 py-0.5 text-[10px] text-amber-300">
+          <span className="rounded-full border border-amber-300/40 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-300">
             Capped: {status.subscription_caps.dropped_count} dropped
           </span>
         ) : null}
@@ -503,11 +506,14 @@ export default function Dashboard() {
           <span className="text-xs text-down">({status.last_error})</span>
         ) : null}
         {status?.login_path && !status.connected ? (
-          <a className="underline" href={`${API_URL}${status.login_path}`}>
+          <a
+            className="glass-pill-active rounded-full px-2.5 py-0.5 text-[11px] font-medium hover:brightness-110"
+            href={`${API_URL}${status.login_path}`}
+          >
             Log in to Kite
           </a>
         ) : null}
-        <span className={socketState === "connected" ? "text-muted" : "text-amber-300"}>
+        <span className={socketState === "connected" ? "text-white/50" : "text-amber-300"}>
           feed {socketState}
         </span>
         {httpError ? (
@@ -516,90 +522,163 @@ export default function Dashboard() {
           <span className="text-down">API unreachable</span>
         ) : null}
         {health && health.database !== "up" ? (
-          <span className="text-amber-300">database {health.database}</span>
+          <span className="text-amber-300/90">database {health.database}</span>
         ) : null}
-        <button
-          type="button"
-          onClick={() => setAlertsOpen(true)}
-          className={`border px-2 py-0.5 text-xs ${
-            (alerts?.unread_count ?? 0) > 0
-              ? "border-amber-300 text-amber-300"
-              : "border-line text-muted hover:text-white"
-          }`}
-        >
-          Alerts ({alerts?.unread_count ?? 0})
-        </button>
-        <span className="ml-auto text-muted">
-          Analysis tool, not investment advice. No guarantee of profit.
-        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowTips((prev) => !prev)}
+            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+              showTips ? "glass-pill-active" : "glass-btn text-white/75"
+            }`}
+          >
+            {showTips ? "Hide Tips" : "How to Get Tips"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAlertsOpen(true)}
+            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+              (alerts?.unread_count ?? 0) > 0
+                ? "border border-amber-300/40 bg-amber-400/10 text-amber-300"
+                : "glass-btn text-white/75"
+            }`}
+          >
+            Alerts ({alerts?.unread_count ?? 0})
+          </button>
+          <span className="hidden text-[11px] text-white/40 xl:inline">
+            Analysis tool, not investment advice.
+          </span>
+        </div>
       </header>
 
+      {showTips ? (
+        <div className="mx-4 mt-4 glass-panel p-4 text-xs">
+          <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
+            <strong className="uppercase tracking-widest text-accent">
+              Quick Guide — How to Get Signals, Setups &amp; Market Tips
+            </strong>
+            <button
+              type="button"
+              onClick={() => setShowTips(false)}
+              className="text-white/50 hover:text-white"
+            >
+              Dismiss
+            </button>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="glass-card p-3">
+              <div className="font-semibold text-white/95">1. Pick an Asset</div>
+              <p className="mt-1 text-white/60">
+                Click any index/sector card above, or search &amp; add stocks (e.g. RELIANCE, TCS) in
+                the Watchlist.
+              </p>
+            </div>
+            <div className="glass-card p-3">
+              <div className="font-semibold text-white/95">2. Get Trade Setups</div>
+              <p className="mt-1 text-white/60">
+                In <strong>Deterministic Trade Setups</strong>, choose Intraday or Swing and click{" "}
+                <strong>Evaluate</strong> to see entry, stop-loss, and target levels.
+              </p>
+            </div>
+            <div className="glass-card p-3">
+              <div className="font-semibold text-white/95">3. AI &amp; News Insights</div>
+              <p className="mt-1 text-white/60">
+                Click <strong>Refresh feeds</strong> for verified market news, and{" "}
+                <strong>Explain facts</strong> or <strong>Explain Outlook</strong> for AI summaries.
+              </p>
+            </div>
+            <div className="glass-card p-3">
+              <div className="font-semibold text-white/95">4. Size &amp; Paper Trade</div>
+              <p className="mt-1 text-white/60">
+                Use <strong>Risk Engine</strong> to calculate safe quantity, and{" "}
+                <strong>Paper Trade</strong> to practice without risking real money.
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {status?.provider === "simulated" || selectedEffective?.freshness === "SIMULATED" ? (
-        <div className="border-b border-amber-400 bg-amber-950/30 px-4 py-2 text-xs font-medium text-amber-300">
+        <div className="mx-4 mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-4 py-2 text-xs font-medium text-amber-200 backdrop-blur-md">
           SIMULATED / FIXTURE DATA — NOT LIVE MARKET. Do not treat simulated prices or paper runs as
           live execution.
         </div>
       ) : null}
 
       {status?.session_state === "NOT_CONFIGURED" ? (
-        <div className="border-b border-amber-300 bg-panel px-4 py-2 text-xs text-amber-300">
+        <div className="mx-4 mt-3 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs text-amber-200 backdrop-blur-md">
           Provider NOT_CONFIGURED: no market data API keys are set in .env. Live prices and
           streaming are disabled.
         </div>
       ) : null}
 
       {session?.state === "UNKNOWN" ? (
-        <div className="border-b border-down bg-panel px-4 py-2 text-xs text-down">
+        <div className="mx-4 mt-3 rounded-xl border border-down/35 bg-down/10 px-4 py-2 text-xs text-down backdrop-blur-md">
           Holiday calendar status is UNKNOWN ({session.label}). The terminal will not assume the
           market is open.
         </div>
       ) : null}
 
-      <section className="grid gap-3 p-4 md:grid-cols-3">
+      <section className="grid gap-4 p-4 md:grid-cols-3">
         {visibleIndices.map((row) => (
           <QuoteCard
             key={`${row.exchange}:${row.tradingsymbol}`}
             row={row}
+            selected={
+              selectedEffective?.exchange === row.exchange &&
+              selectedEffective?.tradingsymbol === row.tradingsymbol
+            }
             onSelect={setSelected}
           />
         ))}
       </section>
 
-      <section className="flex gap-2 overflow-x-auto px-4 pb-3">
-        {visibleSectors.map((row) => (
-          <button
-            key={`${row.exchange}:${row.label}`}
-            type="button"
-            onClick={() => setSelected(row)}
-            className="min-w-44 border border-line bg-panel px-3 py-2 text-left"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted">{row.label}</span>
-              <FreshnessBadge freshness={row.freshness} />
-            </div>
-            <Price row={row} />
-            <div className="mt-1 text-[10px] text-muted">
-              {row.value_label === "live" ? "live" : "last known"}
-              {row.exchange_timestamp ? ` · ${stamp(row.exchange_timestamp)} IST` : ""}
-            </div>
-          </button>
-        ))}
+      <section className="flex gap-2.5 overflow-x-auto px-4 pb-4">
+        {visibleSectors.map((row) => {
+          const isSelected =
+            selectedEffective?.exchange === row.exchange &&
+            selectedEffective?.tradingsymbol === row.tradingsymbol;
+          return (
+            <button
+              key={`${row.exchange}:${row.label}`}
+              type="button"
+              onClick={() => setSelected(row)}
+              className={`min-w-44 rounded-xl px-3.5 py-2.5 text-left transition-all ${
+                isSelected
+                  ? "glass-pill-active"
+                  : "glass-card hover:border-white/20 hover:bg-white/[0.08]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-white/60">{row.label}</span>
+                <FreshnessBadge freshness={row.freshness} />
+              </div>
+              <Price row={row} />
+              <div className="mt-1 text-[10px] text-white/40">
+                {row.value_label === "live" ? "live" : "last known"}
+                {row.exchange_timestamp ? ` · ${stamp(row.exchange_timestamp)} IST` : ""}
+              </div>
+            </button>
+          );
+        })}
       </section>
 
-      <section className="grid gap-3 px-4 pb-4 lg:grid-cols-[340px_1fr]">
-        <div className="border border-line bg-panel" tabIndex={0} onKeyDown={onWatchKey}>
-          <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
-            <span className="text-xs uppercase tracking-wide text-muted">Watchlist</span>
+      <section className="grid gap-4 px-4 pb-4 lg:grid-cols-[340px_1fr]">
+        <div className="glass-panel overflow-hidden" tabIndex={0} onKeyDown={onWatchKey}>
+          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+            <span className="text-xs font-semibold uppercase tracking-widest text-white/60">
+              Watchlist
+            </span>
             <div className="flex items-center gap-2">
               {watchlists.length > 0 ? (
                 <select
                   aria-label="Active watchlist"
                   value={activeWatchlistId ?? watchlists[0]?.id}
                   onChange={(event) => setActiveWatchlistId(Number(event.target.value))}
-                  className="bg-ink px-2 py-0.5 text-xs"
+                  className="glass-input px-2.5 py-1 text-xs"
                 >
                   {watchlists.map((item) => (
-                    <option key={item.id} value={item.id}>
+                    <option key={item.id} value={item.id} className="bg-[#0a101d]">
                       {item.name}
                     </option>
                   ))}
@@ -609,57 +688,60 @@ export default function Dashboard() {
                 <button
                   type="button"
                   onClick={() => void deleteCurrentWatchlist()}
-                  className="text-xs text-muted hover:text-down"
+                  className="text-xs text-white/45 transition-colors hover:text-down"
                 >
-                  Delete list
+                  Delete
                 </button>
               ) : null}
             </div>
           </div>
 
-          <form onSubmit={createWatchlist} className="flex gap-2 border-b border-line px-2 py-1.5">
+          <form
+            onSubmit={createWatchlist}
+            className="flex gap-2 border-b border-white/[0.08] px-3 py-2"
+          >
             <input
               value={newWatchlistName}
               onChange={(event) => setNewWatchlistName(event.target.value)}
               placeholder="New watchlist name"
-              className="w-full bg-ink px-2 py-1 text-xs"
+              className="glass-input w-full px-2.5 py-1.5 text-xs placeholder:text-white/35"
             />
-            <button type="submit" className="border border-line px-2 text-xs text-muted">
+            <button type="submit" className="glass-btn px-3 py-1 text-xs font-medium">
               New
             </button>
           </form>
 
-          <form onSubmit={addSymbol} className="relative flex gap-2 border-b border-line p-2">
+          <form onSubmit={addSymbol} className="relative flex gap-2 border-b border-white/[0.08] p-3">
             <select
               value={exchange}
               onChange={(event) => setExchange(event.target.value)}
-              className="bg-ink px-2 py-1 text-sm"
+              className="glass-input px-2 py-1.5 text-xs"
             >
-              <option>NSE</option>
-              <option>BSE</option>
+              <option className="bg-[#0a101d]">NSE</option>
+              <option className="bg-[#0a101d]">BSE</option>
             </select>
             <input
               value={symbol}
               onChange={(event) => setSymbol(event.target.value)}
-              placeholder="Symbol (search or enter)"
-              className="w-full bg-ink px-2 py-1 text-sm uppercase"
+              placeholder="Search symbol..."
+              className="glass-input w-full px-2.5 py-1.5 text-xs uppercase placeholder:text-white/35"
             />
-            <button type="submit" className="border border-line px-2 text-sm">
+            <button type="submit" className="glass-btn px-3 py-1 text-xs font-medium">
               Add
             </button>
             {suggestions.length > 0 ? (
-              <ul className="absolute left-2 right-2 top-11 z-20 max-h-48 overflow-y-auto border border-line bg-ink text-xs shadow-lg">
+              <ul className="absolute left-3 right-3 top-12 z-20 max-h-48 overflow-y-auto rounded-xl border border-white/15 bg-[#0a101d]/95 text-xs shadow-2xl backdrop-blur-xl">
                 {suggestions.map((item) => (
                   <li key={item.id}>
                     <button
                       type="button"
                       onClick={() => void submitSymbol(item.exchange, item.tradingsymbol)}
-                      className="flex w-full items-center justify-between px-2 py-1.5 text-left hover:bg-panel"
+                      className="flex w-full items-center justify-between px-3 py-2 text-left transition-colors hover:bg-white/10"
                     >
-                      <span>
+                      <span className="font-medium text-white/90">
                         {item.exchange}:{item.tradingsymbol}
                       </span>
-                      <span className="truncate pl-2 text-muted">{item.name ?? ""}</span>
+                      <span className="truncate pl-2 text-white/45">{item.name ?? ""}</span>
                     </button>
                   </li>
                 ))}
@@ -671,24 +753,24 @@ export default function Dashboard() {
             {visibleWatchlist.map((row) => (
               <li
                 key={row.instrument_id}
-                className="flex items-center gap-2 border-b border-line px-3 py-2"
+                className="flex items-center gap-2 border-b border-white/[0.06] px-4 py-2.5 transition-colors hover:bg-white/[0.04]"
               >
                 <button type="button" className="flex-1 text-left" onClick={() => setSelected(row)}>
                   <div className="flex items-center justify-between gap-2 text-sm">
-                    <span>
+                    <span className="font-medium text-white/90">
                       {row.exchange}:{row.tradingsymbol}
                     </span>
                     <FreshnessBadge freshness={row.freshness} />
                   </div>
                   <Price row={row} />
-                  <div className="text-[10px] text-muted">
+                  <div className="text-[10px] text-white/40">
                     {row.value_label === "live" ? "live" : "last known"}
                     {row.exchange_timestamp ? ` · ${stamp(row.exchange_timestamp)} IST` : ""}
                   </div>
                 </button>
                 <button
                   type="button"
-                  className="text-xs text-muted hover:text-down"
+                  className="text-xs text-white/40 transition-colors hover:text-down"
                   onClick={() => void removeSymbol(row)}
                 >
                   Remove
@@ -696,21 +778,23 @@ export default function Dashboard() {
               </li>
             ))}
             {visibleWatchlist.length === 0 ? (
-              <li className="px-3 py-4 text-sm text-muted">No symbols yet.</li>
+              <li className="px-4 py-6 text-center text-xs text-white/40">
+                No symbols yet. Search NSE/BSE symbols above to track them.
+              </li>
             ) : null}
           </ul>
         </div>
 
-        <div className="border border-line bg-panel">
-          <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-            <strong>
+        <div className="glass-panel overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2.5 border-b border-white/[0.08] px-4 py-3">
+            <strong className="text-sm font-semibold text-white">
               {selectedEffective
                 ? `${selectedEffective.exchange}:${selectedEffective.tradingsymbol}`
                 : "Chart"}
             </strong>
             {selectedEffective ? <FreshnessBadge freshness={selectedEffective.freshness} /> : null}
             {selectedEffective?.exchange_timestamp ? (
-              <span className="text-xs text-muted">
+              <span className="text-xs text-white/45">
                 {selectedEffective.value_label === "live" ? "live" : "last known"} ·{" "}
                 {stamp(selectedEffective.exchange_timestamp)} IST
               </span>
@@ -721,8 +805,8 @@ export default function Dashboard() {
                   key={item.key}
                   type="button"
                   onClick={() => setTimeframe(item.key)}
-                  className={`px-2 py-1 text-xs ${
-                    timeframe === item.key ? "bg-ink text-white" : "text-muted"
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+                    timeframe === item.key ? "glass-pill-active" : "glass-btn text-white/55"
                   }`}
                 >
                   {item.label}
@@ -730,22 +814,22 @@ export default function Dashboard() {
               ))}
               <button
                 type="button"
-                className="px-2 py-1 text-xs text-muted"
+                className="glass-btn px-2.5 py-1 text-xs text-white/75"
                 onClick={() => setMode(mode === "candle" ? "line" : "candle")}
               >
                 {mode === "candle" ? "Line" : "Candle"}
               </button>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1 text-xs text-muted">
+          <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] px-4 py-2 text-xs text-white/55">
             <span>Overlays:</span>
             {(["ema20", "ema50", "vwap", "bb", "sr"] as const).map((key) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => setToggles((prev) => ({ ...prev, [key]: !prev[key] }))}
-                className={`border px-1.5 py-0.5 uppercase ${
-                  toggles[key] ? "border-white text-white" : "border-line text-muted"
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium uppercase transition-all ${
+                  toggles[key] ? "glass-pill-active" : "glass-btn text-white/50"
                 }`}
               >
                 {key}
@@ -755,28 +839,28 @@ export default function Dashboard() {
             selectedEffective &&
             activeSetup.exchange === selectedEffective.exchange &&
             activeSetup.tradingsymbol === selectedEffective.tradingsymbol ? (
-              <span className="ml-auto flex items-center gap-1.5 text-amber-300">
+              <span className="ml-auto flex items-center gap-2 text-amber-300">
                 <span>
                   Overlay: {activeSetup.setup_type} ({activeSetup.direction?.toUpperCase() ?? "—"})
                 </span>
                 <button
                   type="button"
                   onClick={() => setActiveSetup(null)}
-                  className="border border-line px-1.5 py-0.5 text-muted hover:text-white"
+                  className="glass-btn px-2 py-0.5 text-[11px]"
                 >
                   Clear
                 </button>
               </span>
             ) : null}
           </div>
-          {chartError ? <p className="px-3 py-2 text-sm text-muted">{chartError}</p> : null}
+          {chartError ? <p className="px-4 py-2 text-sm text-white/50">{chartError}</p> : null}
           {candles.some((bar) => bar.has_gap) ? (
-            <p className="px-3 pt-2 text-xs text-amber-300">
+            <p className="px-4 pt-2 text-xs text-amber-300">
               One or more resampled bars contain missing minutes (gaps not interpolated).
             </p>
           ) : null}
           {candles.every((bar) => bar.volume === null) && candles.length > 0 ? (
-            <p className="px-3 pt-2 text-xs text-muted">Volume unavailable on this series.</p>
+            <p className="px-4 pt-2 text-xs text-white/40">Volume unavailable on this series.</p>
           ) : null}
           <PriceChart
             candles={candles}
@@ -805,13 +889,13 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <section className="grid gap-3 px-4 pb-6 lg:grid-cols-2">
-        <div className="border border-line bg-panel p-3">
-          <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
-            <strong className="text-xs uppercase tracking-wide text-muted">
+      <section className="grid gap-4 px-4 pb-6 lg:grid-cols-2">
+        <div className="glass-panel p-4">
+          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+            <strong className="text-xs font-semibold uppercase tracking-widest text-white/60">
               Technical Analysis ({analysis?.tradingsymbol ?? "—"} · {timeframe})
             </strong>
-            <div className="flex items-center gap-2 text-xs text-muted">
+            <div className="flex items-center gap-2 text-xs text-white/50">
               <span>{analysis ? `${analysis.bar_count} bars` : "—"}</span>
               <FreshnessBadge freshness={analysis?.freshness ?? "UNAVAILABLE"} />
             </div>
@@ -819,11 +903,11 @@ export default function Dashboard() {
           {analysis ? (
             <div className="mt-3 space-y-3 text-xs">
               <div className="flex flex-wrap gap-2">
-                <span className="border border-line px-2 py-0.5">
-                  Trend: <strong>{analysis.structure.trend}</strong> (
+                <span className="glass-card rounded-full px-2.5 py-1">
+                  Trend: <strong className="text-white">{analysis.structure.trend}</strong> (
                   {analysis.structure.structure_label})
                 </span>
-                <span className="border border-line px-2 py-0.5">
+                <span className="glass-card rounded-full px-2.5 py-1">
                   Vol spike:{" "}
                   {analysis.structure.volume_spike.status === "ok"
                     ? analysis.structure.volume_spike.is_spike
@@ -834,7 +918,7 @@ export default function Dashboard() {
                     ? ` · vol ${analysis.structure.volume_spike.volume_freshness}`
                     : ""}
                 </span>
-                <span className="border border-line px-2 py-0.5">
+                <span className="glass-card rounded-full px-2.5 py-1">
                   Volatility:{" "}
                   {analysis.structure.volatility.status === "ok"
                     ? analysis.structure.volatility.is_unusual
@@ -848,10 +932,10 @@ export default function Dashboard() {
                   {analysis.structure.signals.map((sig, i) => (
                     <span
                       key={`${sig.kind}-${i}`}
-                      className={`border px-2 py-0.5 ${
+                      className={`rounded-full border px-2.5 py-0.5 ${
                         sig.direction === "bullish"
-                          ? "border-up text-up"
-                          : "border-down text-down"
+                          ? "border-up/40 bg-up/10 text-up"
+                          : "border-down/40 bg-down/10 text-down"
                       }`}
                     >
                       {sig.kind} ({sig.direction}
@@ -860,16 +944,16 @@ export default function Dashboard() {
                   ))}
                 </div>
               ) : null}
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 {Object.entries(analysis.indicators).map(([key, ind]) => (
-                  <div key={key} className="border border-line bg-ink p-2">
-                    <div className="flex items-center justify-between gap-1 text-[11px] text-muted">
+                  <div key={key} className="glass-card p-2.5">
+                    <div className="flex items-center justify-between gap-1 text-[11px] text-white/50">
                       <span>{ind.name}</span>
                       {ind.volume_freshness ? (
                         <span className="text-[10px] text-amber-300">vol {ind.volume_freshness}</span>
                       ) : null}
                     </div>
-                    <div className="num text-sm">
+                    <div className="num mt-0.5 text-sm font-medium text-white/95">
                       {ind.status !== "ok"
                         ? "insufficient data"
                         : ind.upper && ind.lower
@@ -885,7 +969,7 @@ export default function Dashboard() {
               </div>
             </div>
           ) : (
-            <p className="mt-3 text-xs text-muted">
+            <p className="mt-3 text-xs text-white/50">
               {selected
                 ? "Technical analysis unavailable (waiting for HTTP API response)."
                 : "Select an instrument to compute indicators."}
@@ -893,9 +977,9 @@ export default function Dashboard() {
           )}
         </div>
 
-        <div className="border border-line bg-panel p-3">
-          <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
-            <strong className="text-xs uppercase tracking-wide text-muted">
+        <div className="glass-panel p-4">
+          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+            <strong className="text-xs font-semibold uppercase tracking-widest text-white/60">
               Market Breadth, Flows & Reports
             </strong>
             <div className="flex gap-1 text-xs">
@@ -904,7 +988,9 @@ export default function Dashboard() {
                   key={tab}
                   type="button"
                   onClick={() => setReportTab(tab)}
-                  className={`px-2 py-0.5 ${reportTab === tab ? "bg-ink text-white" : "text-muted"}`}
+                  className={`rounded-lg px-2.5 py-1 transition-all ${
+                    reportTab === tab ? "glass-pill-active" : "glass-btn text-white/55"
+                  }`}
                 >
                   {tab === "pre_market"
                     ? "Pre-market"
@@ -917,55 +1003,55 @@ export default function Dashboard() {
           </div>
           {overview ? (
             <div className="mt-3 space-y-3 text-xs">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div className="border border-line bg-ink p-2">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="glass-card p-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-muted">
+                    <span className="text-white/55">
                       Breadth ({overview.breadth.universe_name ?? "Subscribed"})
                     </span>
                     <FreshnessBadge
                       freshness={overview.breadth.status === "OK" ? "LIVE" : "UNAVAILABLE"}
                     />
                   </div>
-                  <div className="mt-1">
+                  <div className="mt-1.5 text-white/85">
                     {overview.breadth.status === "OK"
                       ? `Adv ${overview.breadth.advances} / Dec ${overview.breadth.declines} (A/D ${overview.breadth.ad_ratio})`
                       : overview.breadth.reason}
                   </div>
                   {overview.breadth.refresh_age_seconds != null ? (
-                    <div className="num mt-1 text-[10px] text-muted">
+                    <div className="num mt-1 text-[10px] text-white/45">
                       Updated {overview.breadth.refresh_age_seconds}s ago
                     </div>
                   ) : null}
                 </div>
-                <div className="border border-line bg-ink p-2">
+                <div className="glass-card p-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-muted">FII/DII & Global</span>
+                    <span className="text-white/55">FII/DII & Global</span>
                     <FreshnessBadge freshness="UNAVAILABLE" />
                   </div>
-                  <div className="mt-1 text-muted">
+                  <div className="mt-1.5 text-white/55">
                     FII/DII: {overview.external.fii_dii.status} · Global:{" "}
                     {overview.external.global_markets.status}
                   </div>
                 </div>
               </div>
               {activeReport ? (
-                <div className="border border-line bg-ink p-2">
+                <div className="glass-card p-3">
                   <div className="flex items-center justify-between">
-                    <strong>
+                    <strong className="text-white/95">
                       {activeReport.title}
                       {activeReport.persisted ? " · Saved" : ""}
                     </strong>
-                    <span className="text-muted">{activeReport.session_state}</span>
+                    <span className="text-white/50">{activeReport.session_state}</span>
                   </div>
-                  <p className="mt-1 text-muted">
+                  <p className="mt-1.5 text-white/60">
                     Breadth: {activeReport.breadth_summary} · Top sector:{" "}
                     {activeReport.sector_leaders.top
                       ? `${activeReport.sector_leaders.top.label} (${activeReport.sector_leaders.top.change_pct ?? "—"}%)`
                       : "—"}
                   </p>
                   {activeReport.checklist?.length ? (
-                    <ul className="mt-1 list-inside list-disc text-[11px] text-muted">
+                    <ul className="mt-1.5 list-inside list-disc text-[11px] text-white/55">
                       {activeReport.checklist.map((item) => (
                         <li key={item}>{item}</li>
                       ))}
@@ -977,17 +1063,17 @@ export default function Dashboard() {
           ) : null}
         </div>
 
-        <div className="border border-line bg-panel p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+        <div className="glass-panel p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
             <div className="flex items-center gap-2">
-              <strong className="text-xs uppercase tracking-wide text-muted">
+              <strong className="text-xs font-semibold uppercase tracking-widest text-white/60">
                 News Intelligence & Official Feeds
               </strong>
               <span
-                className={`border px-1.5 py-0.5 text-[10px] ${
+                className={`rounded-full border px-2 py-0.5 text-[10px] ${
                   news?.llm_status === "ACTIVE"
-                    ? "border-up text-up"
-                    : "border-amber-300 text-amber-300"
+                    ? "border-up/40 bg-up/10 text-up"
+                    : "border-amber-300/40 bg-amber-400/10 text-amber-300"
                 }`}
               >
                 {news?.llm_status ?? "LLM not configured"}
@@ -997,7 +1083,7 @@ export default function Dashboard() {
               type="button"
               disabled={newsLoading}
               onClick={() => void refreshNewsFeeds()}
-              className="border border-line px-2 py-0.5 text-xs hover:border-white"
+              className="glass-btn px-3 py-1 text-xs font-medium"
             >
               {newsLoading ? "Refreshing..." : "Refresh feeds"}
             </button>
@@ -1007,57 +1093,57 @@ export default function Dashboard() {
               {news.feed_errors.length} feed(s) failed to respond (no items fabricated).
             </p>
           ) : null}
-          <ul className="mt-2 max-h-72 space-y-2 overflow-y-auto text-xs">
+          <ul className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1 text-xs">
             {(news?.active_items ?? news?.items ?? []).map((item) => (
-              <li key={item.url} className="border border-line bg-ink p-2">
+              <li key={item.url} className="glass-card p-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
-                    className={`border px-1 py-0.5 text-[10px] ${
+                    className={`rounded-full border px-1.5 py-0.5 text-[10px] ${
                       item.classification === "FACT"
-                        ? "border-up text-up"
-                        : "border-amber-300 text-amber-300"
+                        ? "border-up/40 bg-up/10 text-up"
+                        : "border-amber-300/40 bg-amber-400/10 text-amber-300"
                     }`}
                   >
                     {item.classification}
                   </span>
                   <span
-                    className={`border px-1 py-0.5 text-[10px] ${
+                    className={`rounded-full border px-1.5 py-0.5 text-[10px] ${
                       item.explanation_source === "AI"
-                        ? "border-sky-400 text-sky-300"
-                        : "border-line text-muted"
+                        ? "border-sky-400/40 bg-sky-400/10 text-sky-300"
+                        : "border-white/10 bg-white/5 text-white/55"
                     }`}
                   >
                     {item.explanation_source ?? "RULE_BASED"}
                   </span>
                   {item.sentiment ? (
                     <span
-                      className={`border px-1 py-0.5 text-[10px] ${
+                      className={`rounded-full border px-1.5 py-0.5 text-[10px] ${
                         item.sentiment === "positive"
-                          ? "border-up text-up"
+                          ? "border-up/40 bg-up/10 text-up"
                           : item.sentiment === "negative"
-                            ? "border-down text-down"
-                            : "border-line text-muted"
+                            ? "border-down/40 bg-down/10 text-down"
+                            : "border-white/10 bg-white/5 text-white/55"
                       }`}
                     >
                       {item.sentiment} ({item.potential_impact ?? "low"})
                     </span>
                   ) : null}
                   {item.category ? (
-                    <span className="text-[10px] text-muted">{item.category}</span>
+                    <span className="text-[10px] text-white/45">{item.category}</span>
                   ) : null}
-                  <span className="text-muted">· {item.source}</span>
-                  <span className="text-muted">· {item.age_hours}h ago</span>
+                  <span className="text-white/45">· {item.source}</span>
+                  <span className="text-white/45">· {item.age_hours}h ago</span>
                 </div>
                 <a
                   href={item.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-1 block font-medium underline-offset-2 hover:underline"
+                  className="mt-1.5 block font-medium text-white/90 underline-offset-2 hover:text-white hover:underline"
                 >
                   {item.title}
                 </a>
                 {item.affected_assets?.length ? (
-                  <div className="mt-1 text-[11px] text-muted">
+                  <div className="mt-1 text-[11px] text-white/50">
                     Assets: {item.affected_assets.join(", ")} ·{" "}
                     {new Date(item.published_at).toLocaleString("en-IN", {
                       timeZone: "Asia/Kolkata",
@@ -1066,7 +1152,7 @@ export default function Dashboard() {
                   </div>
                 ) : null}
                 {item.short_term_impact || item.long_term_impact ? (
-                  <div className="mt-1 space-y-0.5 text-[11px] text-muted">
+                  <div className="mt-1 space-y-0.5 text-[11px] text-white/55">
                     {item.short_term_impact ? <div>Short-term: {item.short_term_impact}</div> : null}
                     {item.long_term_impact ? <div>Long-term: {item.long_term_impact}</div> : null}
                     {item.explanation ? <div>Note: {item.explanation}</div> : null}
@@ -1075,19 +1161,19 @@ export default function Dashboard() {
               </li>
             ))}
             {(news?.active_items ?? news?.items ?? []).length === 0 ? (
-              <li className="text-muted">
-                No active eligible tier-1/2 FACT items yet. Click Refresh feeds to pull RSS.
+              <li className="text-white/45">
+                No active eligible tier-1/2 FACT items yet. Click <strong>Refresh feeds</strong> to pull RSS.
               </li>
             ) : null}
           </ul>
           {news?.excluded_items?.length ? (
-            <div className="mt-3 border-t border-line pt-2">
-              <div className="text-[11px] uppercase tracking-wide text-amber-300">
+            <div className="mt-3 border-t border-white/[0.08] pt-3">
+              <div className="text-[11px] uppercase tracking-wider text-amber-300">
                 Excluded from News Tilt ({news.excluded_items.length} RUMOUR / Stale)
               </div>
-              <ul className="mt-1 max-h-32 space-y-1 overflow-y-auto text-[11px] text-muted">
+              <ul className="mt-1.5 max-h-32 space-y-1.5 overflow-y-auto text-[11px] text-white/55">
                 {news.excluded_items.map((item) => (
-                  <li key={`excl-${item.url}`} className="border border-line bg-ink px-2 py-1">
+                  <li key={`excl-${item.url}`} className="glass-card px-2.5 py-1.5">
                     <span className="text-amber-300">[{item.excluded_reason ?? "EXCLUDED"}]</span>{" "}
                     {item.source} ({item.age_hours}h ago) —{" "}
                     <a href={item.url} target="_blank" rel="noreferrer" className="underline">
@@ -1100,13 +1186,13 @@ export default function Dashboard() {
           ) : null}
         </div>
 
-        <div className="border border-line bg-panel p-3">
-          <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+        <div className="glass-panel p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
             <div className="flex items-center gap-2">
-              <strong className="text-xs uppercase tracking-wide text-muted">
+              <strong className="text-xs font-semibold uppercase tracking-widest text-white/60">
                 AI Grounded Market Summary
               </strong>
-              <span className="border border-amber-300 px-1.5 py-0.5 text-[10px] text-amber-300">
+              <span className="rounded-full border border-amber-300/35 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-300">
                 {aiResult?.output?.edge_status ?? "NO_PROVEN_EDGE"} · CONTEXT ONLY
               </span>
             </div>
@@ -1115,7 +1201,7 @@ export default function Dashboard() {
                 <button
                   type="button"
                   onClick={() => setShowFacts((prev) => !prev)}
-                  className="border border-line px-2 py-0.5 text-xs text-muted"
+                  className="glass-btn px-2.5 py-1 text-xs"
                 >
                   {showFacts ? "Hide facts" : "Facts JSON"}
                 </button>
@@ -1124,19 +1210,19 @@ export default function Dashboard() {
                 type="button"
                 disabled={aiLoading}
                 onClick={() => void runAiSummary()}
-                className="border border-line px-2 py-0.5 text-xs hover:border-white"
+                className="glass-pill-active rounded-lg px-3 py-1 text-xs font-medium transition-all hover:brightness-110"
               >
                 {aiLoading ? "Analyzing..." : "Explain facts"}
               </button>
             </div>
           </div>
           {aiResult ? (
-            <div className="mt-3 space-y-2 text-xs">
+            <div className="mt-3 space-y-2.5 text-xs">
               <div className="flex items-center gap-2">
                 <FreshnessBadge
                   freshness={aiResult.status === "OK" ? "LIVE" : "UNAVAILABLE"}
                 />
-                <span className="text-muted">
+                <span className="text-white/55">
                   {aiResult.provider
                     ? `${aiResult.provider}:${aiResult.model}`
                     : aiResult.llm_status ?? "LLM not configured"}
@@ -1144,12 +1230,12 @@ export default function Dashboard() {
               </div>
               {aiResult.reason ? <p className="text-amber-300">{aiResult.reason}</p> : null}
               {aiResult.output ? (
-                <div className="space-y-2 border border-line bg-ink p-2">
+                <div className="glass-card space-y-2 p-3 text-white/90">
                   <p>{aiResult.output.summary}</p>
                   <ul className="space-y-1">
                     {aiResult.output.reasons.map((r, i) => (
                       <li key={`${r.fact_id}-${i}`}>
-                        <span className="border border-line px-1 text-[10px] text-muted">
+                        <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-white/60">
                           {r.fact_id}
                         </span>{" "}
                         {r.text}
@@ -1162,14 +1248,14 @@ export default function Dashboard() {
                 </div>
               ) : null}
               {showFacts ? (
-                <pre className="max-h-48 overflow-auto border border-line bg-ink p-2 text-[11px] text-muted">
+                <pre className="glass-card max-h-48 overflow-auto p-3 text-[11px] text-white/60">
                   {JSON.stringify(aiResult.facts, null, 2)}
                 </pre>
               ) : null}
             </div>
           ) : (
-            <p className="mt-3 text-xs text-muted">
-              Click Explain facts to build a precomputed Facts JSON and run numeric-guarded LLM
+            <p className="mt-3 text-xs text-white/45">
+              Click <strong>Explain facts</strong> to build a precomputed Facts JSON and run numeric-guarded LLM
               explanation (requires an LLM configured in backend .env).
             </p>
           )}
@@ -1196,25 +1282,39 @@ export default function Dashboard() {
   );
 }
 
-function QuoteCard({ row, onSelect }: { row: Quote; onSelect: (row: Quote) => void }) {
+function QuoteCard({
+  row,
+  selected,
+  onSelect,
+}: {
+  row: Quote;
+  selected?: boolean;
+  onSelect: (row: Quote) => void;
+}) {
   return (
     <button
       type="button"
       onClick={() => onSelect(row)}
-      className="border border-line bg-panel p-3 text-left"
+      className={`rounded-2xl p-4 text-left transition-all ${
+        selected
+          ? "glass-pill-active shadow-[0_8px_32px_rgba(56,189,248,0.12)]"
+          : "glass-panel hover:border-white/20 hover:bg-white/[0.06]"
+      }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span>{row.label ?? row.tradingsymbol}</span>
+        <span className="text-xs font-semibold uppercase tracking-widest text-white/60">
+          {row.label ?? row.tradingsymbol}
+        </span>
         <FreshnessBadge freshness={row.freshness} />
       </div>
-      <Price row={row} />
-      <dl className="mt-3 grid grid-cols-4 gap-2 text-xs text-muted">
+      <Price row={row} large />
+      <dl className="mt-3 grid grid-cols-4 gap-2 border-t border-white/[0.06] pt-2.5 text-[11px] text-white/50">
         <Stat label="Open" value={row.open} />
         <Stat label="High" value={row.high} />
         <Stat label="Low" value={row.low} />
         <Stat label="Prev" value={row.prev_close} />
       </dl>
-      <p className="mt-2 text-xs text-muted">
+      <p className="mt-2 text-[11px] text-white/40">
         Vol {row.volume ?? "—"} · {row.value_label === "live" ? "live" : "last known"}
         {row.exchange_timestamp ? ` · ${stamp(row.exchange_timestamp)} IST` : ""}
         {row.source ? ` · ${row.source}` : ""}
@@ -1224,18 +1324,23 @@ function QuoteCard({ row, onSelect }: { row: Quote; onSelect: (row: Quote) => vo
   );
 }
 
-function Price({ row }: { row: Quote }) {
+function Price({ row, large = false }: { row: Quote; large?: boolean }) {
   const numericChange = row.change !== null ? Number(row.change) : null;
   const color =
     numericChange === null || numericChange === 0
-      ? "text-muted"
+      ? "text-white/50"
       : numericChange > 0
         ? "text-up"
         : "text-down";
+  const arrow =
+    numericChange === null || numericChange === 0 ? "" : numericChange > 0 ? "▲ " : "▼ ";
   return (
-    <div className="mt-1">
-      <div className="num text-xl">{row.last_price ?? "—"}</div>
-      <div className={`num text-sm ${color}`}>
+    <div className="mt-1.5 flex items-baseline gap-2.5">
+      <div className={`num font-semibold text-white/95 ${large ? "text-2xl" : "text-lg"}`}>
+        {row.last_price ?? "—"}
+      </div>
+      <div className={`num text-xs font-medium ${color}`}>
+        {arrow}
         {row.change ?? "—"} {row.change_pct ? `(${row.change_pct}%)` : ""}
       </div>
     </div>
@@ -1245,8 +1350,8 @@ function Price({ row }: { row: Quote }) {
 function Stat({ label, value }: { label: string; value: string | null }) {
   return (
     <div>
-      <dt>{label}</dt>
-      <dd className="num text-white">{value ?? "—"}</dd>
+      <dt className="text-[10px] uppercase tracking-wider text-white/40">{label}</dt>
+      <dd className="num mt-0.5 text-white/85">{value ?? "—"}</dd>
     </div>
   );
 }
@@ -1254,14 +1359,16 @@ function Stat({ label, value }: { label: string; value: string | null }) {
 function FreshnessBadge({ freshness }: { freshness: Quote["freshness"] }) {
   const tone =
     freshness === "LIVE"
-      ? "text-up border-up"
+      ? "text-up border-up/40 bg-up/10"
       : freshness === "SIMULATED"
-        ? "text-amber-300 border-amber-300"
+        ? "text-amber-300 border-amber-300/40 bg-amber-400/10"
         : freshness === "STALE" || freshness === "DELAYED"
-          ? "text-amber-300 border-amber-300"
-          : "text-muted border-line";
+          ? "text-amber-300 border-amber-300/40 bg-amber-400/10"
+          : "text-white/50 border-white/15 bg-white/5";
   return (
-    <span className={`border px-1.5 py-0.5 text-[10px] tracking-wide ${tone}`}>{freshness}</span>
+    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium tracking-wide ${tone}`}>
+      {freshness}
+    </span>
   );
 }
 

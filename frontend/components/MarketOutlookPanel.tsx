@@ -158,34 +158,34 @@ export default function MarketOutlookPanel() {
   };
 
   return (
-    <section className="mx-4 mb-6 border border-line bg-panel p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-        <div className="flex items-center gap-2">
-          <strong className="text-xs uppercase tracking-wide text-muted">
+    <section className="glass-panel mx-4 mb-8 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <strong className="text-xs font-semibold uppercase tracking-widest text-white/60">
             Market Outlook
           </strong>
           <span
             data-testid="outlook-context-only"
-            className="border border-amber-300 px-1.5 py-0.5 text-[10px] text-amber-300"
+            className="rounded-full border border-amber-300/35 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-300"
           >
             {data?.edge_status === "EDGE" ? "EDGE VERIFIED" : "CONTEXT ONLY · NO PROVEN EDGE"}
           </span>
           {data?.ledger_status ? (
-            <span className="border border-line px-1.5 py-0.5 text-[10px] text-muted">
+            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-white/50">
               Ledger: {data.ledger_status}
             </span>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {INSTRUMENTS.map((inst, idx) => (
             <button
               key={inst.symbol}
               type="button"
               onClick={() => setSelectedIdx(idx)}
-              className={`border px-2 py-0.5 ${
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
                 idx === selectedIdx
-                  ? "border-white bg-ink text-white"
-                  : "border-line text-muted"
+                  ? "glass-pill-active"
+                  : "glass-btn text-white/60"
               }`}
             >
               {inst.label}
@@ -196,10 +196,10 @@ export default function MarketOutlookPanel() {
               key={h.key}
               type="button"
               onClick={() => setHorizon(h.key)}
-              className={`border px-2 py-0.5 ${
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
                 horizon === h.key
-                  ? "border-white bg-ink text-white"
-                  : "border-line text-muted"
+                  ? "glass-pill-active"
+                  : "glass-btn text-white/60"
               }`}
             >
               {h.label}
@@ -209,7 +209,7 @@ export default function MarketOutlookPanel() {
             type="button"
             disabled={loading}
             onClick={() => void handleShadowRefresh()}
-            className="border border-line px-2 py-0.5 text-muted hover:border-white"
+            className="glass-btn px-2.5 py-1 text-xs"
           >
             {loading ? "Running..." : "Log Snapshot"}
           </button>
@@ -217,26 +217,26 @@ export default function MarketOutlookPanel() {
             type="button"
             disabled={explainLoading}
             onClick={() => void handleExplainOutlook()}
-            className="border border-line px-2 py-0.5 text-muted hover:border-white"
+            className="glass-btn px-2.5 py-1 text-xs"
           >
             {explainLoading ? "Explaining..." : "Explain Outlook"}
           </button>
           <button
             type="button"
             onClick={() => setShowDiagnostics((prev) => !prev)}
-            className="border border-line px-2 py-0.5 text-muted hover:border-white"
+            className="glass-btn px-2.5 py-1 text-xs"
           >
-            {showDiagnostics ? "Hide Diagnostics" : "Diagnostics (Shadow & Baselines)"}
+            {showDiagnostics ? "Hide Diagnostics" : "Diagnostics"}
           </button>
         </div>
       </div>
 
-      {error ? <p className="mt-2 text-xs text-down">{error}</p> : null}
+      {error ? <p className="mt-3 text-xs text-down">{error}</p> : null}
 
       {data ? (
-        <div className="mt-3 space-y-3 text-xs">
+        <div className="mt-4 space-y-3 text-xs">
           {data.is_no_call ? (
-            <div className="border border-amber-300 bg-ink p-2 text-amber-300">
+            <div className="rounded-xl border border-amber-300/35 bg-amber-400/10 px-3 py-2 text-amber-200">
               <strong>NO_CALL:</strong> {data.no_call_reason}
             </div>
           ) : null}
@@ -247,18 +247,20 @@ export default function MarketOutlookPanel() {
 
           {/* Requirement #1: Do NOT show directional probabilities on main UI while NO_PROVEN_EDGE */}
           <div className="grid gap-3 md:grid-cols-3">
-            <div className="border border-line bg-ink p-2">
-              <div className="text-[11px] uppercase text-muted">Structure Context</div>
-              <div className="mt-1">
+            <div className="glass-card p-3">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-white/45">
+                Structure Context
+              </div>
+              <div className="mt-1.5 text-white/90">
                 Trend: <strong>{data.structure.trend}</strong> ({data.structure.structure_label})
               </div>
-              <div className="mt-1 text-muted">
+              <div className="mt-1 text-white/55">
                 Support:{" "}
                 {data.structure.support_zones.length > 0
                   ? data.structure.support_zones.map((z) => z.level).join(", ")
                   : "—"}
               </div>
-              <div className="text-muted">
+              <div className="text-white/55">
                 Resistance:{" "}
                 {data.structure.resistance_zones.length > 0
                   ? data.structure.resistance_zones.map((z) => z.level).join(", ")
@@ -266,30 +268,34 @@ export default function MarketOutlookPanel() {
               </div>
             </div>
 
-            <div className="border border-line bg-ink p-2">
-              <div className="text-[11px] uppercase text-muted">Scheduled Events</div>
-              <div className="mt-1">
+            <div className="glass-card p-3">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-white/45">
+                Scheduled Events
+              </div>
+              <div className="mt-1.5 text-white/90">
                 Window risk:{" "}
                 <strong>
                   {data.events.event_in_horizon_window ? "EVENT_RISK ACTIVE" : "Clear"}
                 </strong>
               </div>
-              <div className="text-muted">
+              <div className="mt-1 text-white/55">
                 Next high-impact:{" "}
                 {data.events.minutes_to_next_high_event != null
                   ? `${data.events.minutes_to_next_high_event}m`
                   : "None in horizon"}
               </div>
               {data.events.unknown_events && data.events.unknown_events.length > 0 ? (
-                <div className="text-amber-300">
+                <div className="mt-1 text-amber-300">
                   {data.events.unknown_events.length} unscheduled event(s) flagged UNKNOWN
                 </div>
               ) : null}
             </div>
 
-            <div className="border border-line bg-ink p-2">
-              <div className="text-[11px] uppercase text-muted">News Tilt & Volatility Context</div>
-              <div className="mt-1">
+            <div className="glass-card p-3">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-white/45">
+                News Tilt & Volatility Context
+              </div>
+              <div className="mt-1.5 text-white/90">
                 News tilt (context only):{" "}
                 <strong>
                   {data.news_tilt.tilt != null
@@ -297,24 +303,24 @@ export default function MarketOutlookPanel() {
                     : data.news_tilt.status}
                 </strong>
                 {typeof data.news_tilt.cluster_count === "number" ? (
-                  <span className="ml-1 text-[10px] text-muted">
+                  <span className="ml-1 text-[10px] text-white/50">
                     ({data.news_tilt.cluster_count} clusters · excl {data.news_tilt.rumour_excluded_count ?? 0}R / {data.news_tilt.stale_excluded_count ?? 0}S)
                   </span>
                 ) : null}
               </div>
               {data.news_tilt.top_3_items?.length ? (
-                <ul className="mt-1 space-y-0.5 text-[10px] text-muted">
+                <ul className="mt-1.5 space-y-0.5 text-[10px] text-white/55">
                   {data.news_tilt.top_3_items.map((n) => (
                     <li key={n.url} className="truncate">
                       [{n.explanation_source ?? "RULE_BASED"}] {n.source} ({n.age_hours}h):{" "}
-                      <a href={n.url} target="_blank" rel="noreferrer" className="underline">
+                      <a href={n.url} target="_blank" rel="noreferrer" className="underline hover:text-white">
                         {n.title}
                       </a>
                     </li>
                   ))}
                 </ul>
               ) : null}
-              <div className="mt-1 text-muted">
+              <div className="mt-1.5 text-white/55">
                 Expected range ({data.volatility_context.expected_range_source}):{" "}
                 {data.volatility_context.status === "OK"
                   ? data.volatility_context.expected_abs_ret_pct != null
@@ -322,10 +328,10 @@ export default function MarketOutlookPanel() {
                     : `ATR(14) HL ~${data.volatility_context.expected_hl_range_pct}%`
                   : data.volatility_context.status}
               </div>
-              <div className="mt-1 text-muted">
+              <div className="mt-1 text-white/55">
                 India VIX-implied move:{" "}
                 {data.volatility_context.india_vix_reference?.status === "LIVE" ? (
-                  <strong>
+                  <strong className="text-white/90">
                     |ret| ~{data.volatility_context.india_vix_reference.implied_abs_ret_pct}% · HL ~
                     {data.volatility_context.india_vix_reference.implied_hl_range_pct}% (VIX{" "}
                     {data.volatility_context.india_vix_reference.vix_spot})
@@ -336,27 +342,27 @@ export default function MarketOutlookPanel() {
                   </span>
                 )}
               </div>
-              <div className="text-[10px] text-muted">
+              <div className="mt-1 text-[10px] text-white/40">
                 Direction probabilities hidden while edge status is {data.edge_status}.
               </div>
             </div>
           </div>
 
           {explainRes ? (
-            <div className="space-y-1.5 border border-line bg-ink p-2">
+            <div className="glass-card space-y-2 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <strong className="text-[11px] uppercase text-muted">
+                  <strong className="text-[11px] uppercase tracking-wider text-white/55">
                     Grounded Outlook Explanation
                   </strong>
-                  <span className="border border-line px-1 py-0.5 text-[10px]">
+                  <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px]">
                     {explainRes.explanation_source}
                   </span>
-                  <span className="border border-amber-300 px-1 py-0.5 text-[10px] text-amber-300">
+                  <span className="rounded-full border border-amber-300/35 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-300">
                     {explainRes.edge_status} · {explainRes.direction_mode}
                   </span>
                 </div>
-                <span className="text-[10px] text-muted">
+                <span className="text-[10px] text-white/45">
                   {explainRes.provider
                     ? `${explainRes.provider}:${explainRes.model}`
                     : explainRes.llm_status ?? "LLM not configured"}
@@ -366,18 +372,20 @@ export default function MarketOutlookPanel() {
                 <p className="text-[11px] text-amber-300">{explainRes.reason}</p>
               ) : null}
               {explainRes.output ? (
-                <div className="space-y-1 text-xs">
+                <div className="space-y-1.5 text-xs text-white/90">
                   <p>{explainRes.output.summary}</p>
-                  <ul className="space-y-0.5 text-[11px] text-muted">
+                  <ul className="space-y-1 text-[11px] text-white/60">
                     {explainRes.output.drivers.map((d, idx) => (
                       <li key={`${d.fact_id}-${idx}`}>
-                        <span className="border border-line px-1 text-[10px]">{d.fact_id}</span>{" "}
+                        <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-white/70">
+                          {d.fact_id}
+                        </span>{" "}
                         {d.text}
                       </li>
                     ))}
                   </ul>
                   {explainRes.output.what_would_change_the_view.length > 0 ? (
-                    <div className="text-[11px] text-muted">
+                    <div className="text-[11px] text-white/55">
                       Would change view: {explainRes.output.what_would_change_the_view.join(" · ")}
                     </div>
                   ) : null}
@@ -386,65 +394,65 @@ export default function MarketOutlookPanel() {
             </div>
           ) : null}
 
-          <p className="text-[11px] text-muted">{data.disclaimer}</p>
+          <p className="text-[11px] text-white/40">{data.disclaimer}</p>
 
           {/* Diagnostics View Only (Requirement #2): Shadow direction probabilities & Baselines */}
           {showDiagnostics && diag ? (
-            <div className="space-y-2 border border-line bg-ink p-3">
-                <div className="flex items-center justify-between border-b border-line pb-1">
-                  <strong className="text-[11px] uppercase tracking-wide text-muted">
-                    Diagnostics View (Shadow Mode & Baselines — Not Displayed on Main UI)
-                  </strong>
-                  <div className="flex items-center gap-2 text-[11px] text-muted">
-                    <button
-                      type="button"
-                      onClick={() => void handleResolveDue()}
-                      className="border border-line px-1.5 py-0.5 text-muted hover:border-white"
-                    >
-                      Resolve Due
-                    </button>
-                    {resolveNote ? <span className="text-up">{resolveNote}</span> : null}
-                    <span>
-                      Hash: {diag.snapshot_hash.slice(0, 12)} · Train N={diag.train_bar_count}
-                    </span>
-                  </div>
+            <div className="glass-card space-y-2.5 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2">
+                <strong className="text-[11px] uppercase tracking-wider text-white/55">
+                  Diagnostics View (Shadow Mode & Baselines — Not Displayed on Main UI)
+                </strong>
+                <div className="flex items-center gap-2 text-[11px] text-white/50">
+                  <button
+                    type="button"
+                    onClick={() => void handleResolveDue()}
+                    className="glass-btn px-2 py-0.5 text-[11px]"
+                  >
+                    Resolve Due
+                  </button>
+                  {resolveNote ? <span className="text-up">{resolveNote}</span> : null}
+                  <span>
+                    Hash: {diag.snapshot_hash.slice(0, 12)} · Train N={diag.train_bar_count}
+                  </span>
                 </div>
+              </div>
               <div className="grid gap-2 md:grid-cols-3">
-                <div className="border border-line p-2">
-                  <div className="text-[11px] text-muted">Shadow: Multinomial Logistic</div>
+                <div className="glass-card p-2.5">
+                  <div className="text-[11px] text-white/50">Shadow: Multinomial Logistic</div>
                   {diag.shadow_direction_model.probs ? (
-                    <div className="num mt-1">
+                    <div className="num mt-1 text-white/90">
                       UP {(diag.shadow_direction_model.probs.UP * 100).toFixed(1)}% · FLAT{" "}
                       {(diag.shadow_direction_model.probs.FLAT * 100).toFixed(1)}% · DOWN{" "}
                       {(diag.shadow_direction_model.probs.DOWN * 100).toFixed(1)}%
                     </div>
                   ) : (
-                    <div className="mt-1 text-muted">Disabled (insufficient history)</div>
+                    <div className="mt-1 text-white/45">Disabled (insufficient history)</div>
                   )}
                 </div>
-                <div className="border border-line p-2">
-                  <div className="text-[11px] text-muted">Baseline: Climatology</div>
-                  <div className="num mt-1">
+                <div className="glass-card p-2.5">
+                  <div className="text-[11px] text-white/50">Baseline: Climatology</div>
+                  <div className="num mt-1 text-white/90">
                     UP {(diag.baselines.climatology.UP * 100).toFixed(1)}% · FLAT{" "}
                     {(diag.baselines.climatology.FLAT * 100).toFixed(1)}% · DOWN{" "}
                     {(diag.baselines.climatology.DOWN * 100).toFixed(1)}%
                   </div>
                 </div>
-                <div className="border border-line p-2">
-                  <div className="text-[11px] text-muted">Baseline: Smoothed Persistence</div>
-                  <div className="num mt-1">
+                <div className="glass-card p-2.5">
+                  <div className="text-[11px] text-white/50">Baseline: Smoothed Persistence</div>
+                  <div className="num mt-1 text-white/90">
                     UP {(diag.baselines.smoothed_persistence.UP * 100).toFixed(1)}% · FLAT{" "}
                     {(diag.baselines.smoothed_persistence.FLAT * 100).toFixed(1)}% · DOWN{" "}
                     {(diag.baselines.smoothed_persistence.DOWN * 100).toFixed(1)}%
                   </div>
                 </div>
               </div>
-              <div className="border border-line p-2">
-                <div className="text-[11px] text-muted">
+              <div className="glass-card p-2.5">
+                <div className="text-[11px] text-white/50">
                   Shadow Volatility: HAR Log-Ridge (vs Active {diag.volatility_context.expected_range_source})
                 </div>
                 {diag.shadow_volatility_model.abs_ret_pct != null ? (
-                  <div className="num mt-1">
+                  <div className="num mt-1 text-white/90">
                     HAR Shadow: |ret| {diag.shadow_volatility_model.abs_ret_pct}% · HL{" "}
                     {diag.shadow_volatility_model.hl_range_pct}% · Active{" "}
                     {diag.volatility_context.expected_abs_ret_pct != null
@@ -453,15 +461,15 @@ export default function MarketOutlookPanel() {
                     HL {diag.volatility_context.expected_hl_range_pct}%
                   </div>
                 ) : (
-                  <div className="mt-1 text-muted">Shadow volatility model disabled (insufficient history)</div>
+                  <div className="mt-1 text-white/45">Shadow volatility model disabled (insufficient history)</div>
                 )}
               </div>
-              <div className="border border-line p-2">
-                <div className="text-[11px] text-muted">
+              <div className="glass-card p-2.5">
+                <div className="text-[11px] text-white/50">
                   Forward Scorecard ({diag.ledger_status})
                 </div>
                 {diag.scorecard ? (
-                  <div className="num mt-1">
+                  <div className="num mt-1 text-white/90">
                     Resolved N={diag.scorecard.resolved_n}/{diag.scorecard.min_edge_n} · Edge:{" "}
                     {diag.scorecard.edge_status} · Sim excluded:{" "}
                     {diag.scorecard.simulated_excluded_count}
@@ -476,24 +484,20 @@ export default function MarketOutlookPanel() {
                 )}
               </div>
               {diag.recent_ledger_rows.length > 0 ? (
-                <div className="text-[11px] text-muted">
+                <div className="text-[11px] text-white/45">
                   Recent ledger rows: {diag.recent_ledger_rows.length} (including sibling baselines)
                 </div>
               ) : null}
               {llmDiag ? (
-                <div className="border border-line p-2">
+                <div className="glass-card p-2.5">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-muted">LLM Free-Tier Budget & Usage Diagnostics</span>
-                    <span
-                      className={
-                        llmDiag.llm_configured ? "text-up" : "text-amber-300"
-                      }
-                    >
+                    <span className="text-white/50">LLM Free-Tier Budget & Usage Diagnostics</span>
+                    <span className={llmDiag.llm_configured ? "text-up" : "text-amber-300"}>
                       {llmDiag.status_label}
                     </span>
                   </div>
                   {llmDiag.configured_providers.length > 0 ? (
-                    <div className="mt-1 text-[10px] text-muted">
+                    <div className="mt-1 text-[10px] text-white/45">
                       Providers:{" "}
                       {llmDiag.configured_providers
                         .map(
@@ -504,7 +508,7 @@ export default function MarketOutlookPanel() {
                     </div>
                   ) : null}
                   {llmDiag.today_usage.length > 0 ? (
-                    <div className="num mt-1 space-y-0.5 text-[11px]">
+                    <div className="num mt-1 space-y-0.5 text-[11px] text-white/80">
                       {llmDiag.today_usage.map((u) => (
                         <div key={`${u.provider}-${u.usage_date}`}>
                           {u.provider}: req {u.requests_count} · tokens {u.total_tokens} (in{" "}
@@ -514,17 +518,17 @@ export default function MarketOutlookPanel() {
                       ))}
                     </div>
                   ) : (
-                    <div className="mt-1 text-[10px] text-muted">No LLM usage recorded today.</div>
+                    <div className="mt-1 text-[10px] text-white/45">No LLM usage recorded today.</div>
                   )}
-                  <div className="mt-1 text-[10px] text-muted">
+                  <div className="mt-1 text-[10px] text-white/45">
                     Audit entries logged: {llmDiag.recent_audit_logs.length}
                   </div>
                 </div>
               ) : null}
               {jobDiag ? (
-                <div className="border border-line p-2">
+                <div className="glass-card p-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="text-muted">Worker Scheduler & Job Status (IST)</span>
+                    <span className="text-white/50">Worker Scheduler & Job Status (IST)</span>
                     <span
                       className={
                         jobDiag.unknown_calendar_guard_active
@@ -542,14 +546,11 @@ export default function MarketOutlookPanel() {
                           : ""}
                     </span>
                   </div>
-                  <div className="mt-1 grid gap-1 sm:grid-cols-2 md:grid-cols-3">
+                  <div className="mt-2 grid gap-1.5 sm:grid-cols-2 md:grid-cols-3">
                     {jobDiag.job_statuses.map((job) => (
-                      <div
-                        key={job.job_name}
-                        className="border border-line bg-panel px-2 py-1 text-[10px]"
-                      >
+                      <div key={job.job_name} className="glass-card px-2.5 py-1.5 text-[10px]">
                         <div className="flex items-center justify-between">
-                          <strong>{job.job_name}</strong>
+                          <strong className="text-white/90">{job.job_name}</strong>
                           <span
                             className={
                               job.status === "SUCCESS"
@@ -562,9 +563,7 @@ export default function MarketOutlookPanel() {
                             {job.status}
                           </span>
                         </div>
-                        <div className="text-muted">
-                          {job.run_key ?? "No run yet"}
-                        </div>
+                        <div className="text-white/45">{job.run_key ?? "No run yet"}</div>
                         {job.error_message ? (
                           <div className="truncate text-down" title={job.error_message}>
                             {job.error_message}
