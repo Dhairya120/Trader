@@ -1,7 +1,7 @@
 # Database schema
 
 **Status:** Prompt 1 deliverable. DDL for Phase 0 to apply. Later phases add columns only through migrations.  
-**Engine:** PostgreSQL 16 (with TimescaleDB extension when available; plain PostgreSQL 16 fallback skips hypertable/compression policies while preserving all tables, enums, indexes, and append-only ledger triggers).  
+**Engine:** PostgreSQL 16 or newer (tested on 19; with TimescaleDB extension when available; plain PostgreSQL 16+ fallback skips hypertable/compression policies while preserving all tables, enums, indexes, and append-only ledger triggers).  
 **Time:** every `timestamptz` is stored in UTC. The session calendar uses `Asia/Kolkata`.
 
 Money and prices use `numeric`, never `float`.
@@ -432,7 +432,7 @@ CREATE TABLE corporate_actions (
 
 **Why.** Backtests need an adjusted series. Until `candles.adjustment_basis` is `adjusted`, consumers treat prices as unverified. Empty table means "we do not have actions yet", not "there were none".
 
-## 15b. Market Outlook append-only ledger (Stage 3, PostgreSQL 16 / TimescaleDB)
+## 15b. Market Outlook append-only ledger (Stage 3, PostgreSQL 16+ / TimescaleDB)
 
 ```sql
 CREATE TABLE IF NOT EXISTS outlook_forecasts (

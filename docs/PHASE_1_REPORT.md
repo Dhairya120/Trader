@@ -44,7 +44,7 @@
 
 ## Known Gaps & Next Manual Steps
 
-1. **Docker / TimescaleDB + Redis:** Docker Desktop is not installed on this Windows machine; `PostgresStore` SQL statements and `app/schema.py` DDL have not yet been executed against a live TimescaleDB instance. Install Docker Desktop (or local Postgres 16 + TimescaleDB + Redis) and run `docker compose up -d`, then verify `/health` reports `"database": "up"` and `"redis": "up"`.
+1. **Docker / TimescaleDB + Redis:** Docker Desktop is not installed on this Windows machine; `PostgresStore` SQL statements and `app/schema.py` DDL have not yet been executed against a live TimescaleDB instance. Install Docker Desktop (or local Postgres 16 or newer + TimescaleDB + Redis; tested on PG 19) and run `docker compose up -d`, then verify `/health` reports `"database": "up"` and `"redis": "up"`.
 2. **Zerodha Kite Connect Credentials & Live Market Check:** Fill `KITE_API_KEY` and `KITE_API_SECRET` in `.env`, follow `docs/DATA_SETUP.md` (`scripts/kite_login.py`, `scripts/kite_smoke_test.py`), then log in via the UI during a live NSE/BSE session (`09:15–15:30 IST` Mon–Fri) to verify:
    - Exact sector index tradingsymbol resolution (especially `NIFTY FIN SERVICE`, `NIFTY SMLCAP 100` / `NIFTY SMALL 100`) and BSE `SENSEX` entitlement, updating `docs/integrations/kite.md` with confirmed dump symbols.
    - Live tick streaming (`KiteTicker`) and price parity against the Zerodha Kite terminal.

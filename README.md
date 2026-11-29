@@ -30,15 +30,15 @@ Fill in `.env`:
 - `KITE_API_KEY` and `KITE_API_SECRET`: from `developers.kite.trade` (redirect URL `http://127.0.0.1:5000/callback`)
 - Leave `DATA_PROVIDER=kite` (or set `DATA_PROVIDER=simulated` with `APP_ENV=development` for labelled UI walk testing without exchange credentials)
 
-### 2. Data stores (Docker Compose or Local PostgreSQL 16)
+### 2. Data stores (Docker Compose or Local PostgreSQL 16 or newer)
 
-Start TimescaleDB (PostgreSQL 16) and Redis 7 bound to `127.0.0.1`:
+Start TimescaleDB (PostgreSQL 16 or newer; tested on 19) and Redis 7 bound to `127.0.0.1`:
 
 ```powershell
 docker compose up -d
 ```
 
-For local PostgreSQL 16 without Docker, bootstrap roles/database with `backend\.venv\Scripts\python.exe scripts\setup_local_postgres.py`, then apply schema migrations as the owner role:
+For local PostgreSQL 16 or newer (tested on 19) without Docker, bootstrap roles/database with `backend\.venv\Scripts\python.exe scripts\setup_local_postgres.py`, then apply schema migrations as the owner role:
 
 ```powershell
 backend\.venv\Scripts\python.exe -m app.schema

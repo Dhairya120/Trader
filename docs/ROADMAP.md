@@ -17,7 +17,7 @@ Repo scaffold, Compose, environment template, lint and test tooling, architectur
 **In scope**
 
 - Monorepo folders from `docs/ARCHITECTURE.md`.
-- `docker-compose.yml`: TimescaleDB (PostgreSQL 16) and Redis 7, published on `127.0.0.1` only.
+- `docker-compose.yml`: TimescaleDB (PostgreSQL 16 or newer; tested on 19) and Redis 7, published on `127.0.0.1` only.
 - Apply `docs/SCHEMA.md`.
 - `.env.example` brought in line with the architecture (`APP_SECRET`, `DATA_PROVIDER`, existing Kite and database keys). No real secrets.
 - `.gitignore` already covers `.env` and `.kite_token.json`; keep it that way.
