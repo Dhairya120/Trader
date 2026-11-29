@@ -13,6 +13,8 @@ dependencies = [
   "cryptography>=43",
   "pyyaml>=6",
   "httpx>=0.27",
+  "numpy==2.5.5",
+  "scikit-learn==1.9.1",
 ]
 
 [project.optional-dependencies]

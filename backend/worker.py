@@ -18,6 +18,11 @@ from market.holidays import load_calendar, sync_calendar_to_store
 from market.session import IST, SessionState, evaluate_session
 from news.feeds import load_news_config
 from news.ingest import fetch_news_feeds
+from outlook.service import (
+    OutlookSchedulerState,
+    load_runtime_outlook_configs,
+    run_worker_outlook_cycle,
+)
 from providers.factory import build_provider
 
 log = logging.getLogger("worker")
@@ -38,6 +43,8 @@ def main() -> None:
     )
     calendar = load_calendar(settings.holidays_path)
     news_config = load_news_config(settings.news_feeds_path)
+    outlook_config, events_calendar = load_runtime_outlook_configs()
+    outlook_sched = OutlookSchedulerState()
     last_risk_date: date | None = None
     last_holiday_date: date | None = None
     last_sync_date: date | None = None
@@ -84,6 +91,22 @@ def main() -> None:
         ):
             _reconcile(store, provider, now)
             last_reconcile_date = today
+
+        try:
+            outlook_res = run_worker_outlook_cycle(
+                store=store,
+                provider=provider,
+                now=now,
+                session_calendar=calendar,
+                scheduler_state=outlook_sched,
+                outlook_config=outlook_config,
+                events_calendar=events_calendar,
+            )
+            if outlook_res["actions"]:
+                log.info("Outlook cycle: %s", outlook_res["actions"])
+        except Exception:
+            log.exception("Outlook scheduler cycle failed")
+
         time.sleep(30)
 
 

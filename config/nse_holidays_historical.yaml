@@ -1,0 +1,102 @@
+# NSE Equity Capital Market weekday trading holidays (2021-11-29 through 2026-12-31)
+# Used by research CSV loader (backend/outlook/data_loader.py) to validate that daily gaps
+# occur ONLY on official exchange holidays. Live session rules continue to use
+# config/market_holidays.yaml directly.
+#
+# Sources (verified 2026-11-29):
+# - 2021 Nov-Dec: NSE 2021 Equity Holiday Circular (no weekday holidays in Dec 2021; Dec 25 was Saturday)
+# - 2022: NSE Capital Market 2022 Trading Holidays Circular (NSE/CMTR/50560)
+# - 2023: NSE Capital Market 2023 Trading Holidays Circular (NSE/CMTR/54757) + June 2023 Bakri Id revision (Jun 28 -> Jun 29)
+# - 2024: NSE Capital Market 2024 Trading Holidays Circular (NSE/CMTR/59722) + Jan 22 Pran Pratishtha +
+#         NSE/CMTR/61518 (May 20 Mumbai Lok Sabha polling) + Nov 20 Maharashtra Assembly polling
+# - 2025: NSE Capital Market 2025 Trading Holidays Circular (NSE/CMTR/65587)
+# - 2026: NSE/CMTR/71775 & NSE/CMTR/72260 (mirrored from config/market_holidays.yaml)
+
+coverage_start: "2021-11-29"
+coverage_end: "2026-12-31"
+verified_on: "2026-11-29"
+
+weekday_holidays:
+  # 2021 (Nov 29 - Dec 31: none; Christmas fell on Saturday)
+  # 2022 (12 weekday closures; Oct 24 Diwali Laxmi Pujan had evening Muhurat Trading)
+  - {date: 2022-01-26, name: Republic Day}
+  - {date: 2022-03-01, name: Mahashivratri}
+  - {date: 2022-03-18, name: Holi}
+  - {date: 2022-04-14, name: Dr. Baba Saheb Ambedkar Jayanti / Mahavir Jayanti}
+  - {date: 2022-04-15, name: Good Friday}
+  - {date: 2022-05-03, name: Id-Ul-Fitr (Ramzan Id)}
+  - {date: 2022-08-09, name: Moharram}
+  - {date: 2022-08-15, name: Independence Day}
+  - {date: 2022-08-31, name: Ganesh Chaturthi}
+  - {date: 2022-10-05, name: Dussehra}
+  - {date: 2022-10-26, name: Diwali-Balipratipada}
+  - {date: 2022-11-08, name: Gurunanak Jayanti}
+
+  # 2023 (15 weekday closures; Bakri Id shifted from Jun 28 to Jun 29 per Maharashtra Govt/NSE revision)
+  - {date: 2023-01-26, name: Republic Day}
+  - {date: 2023-03-07, name: Holi}
+  - {date: 2023-03-30, name: Shri Ram Navami}
+  - {date: 2023-04-04, name: Shri Mahavir Jayanti}
+  - {date: 2023-04-07, name: Good Friday}
+  - {date: 2023-04-14, name: Dr. Baba Saheb Ambedkar Jayanti}
+  - {date: 2023-05-01, name: Maharashtra Day}
+  - {date: 2023-06-29, name: Bakri Id (revised from Jun 28)}
+  - {date: 2023-08-15, name: Independence Day}
+  - {date: 2023-09-19, name: Ganesh Chaturthi}
+  - {date: 2023-10-02, name: Mahatma Gandhi Jayanti}
+  - {date: 2023-10-24, name: Dussehra}
+  - {date: 2023-11-14, name: Diwali-Balipratipada}
+  - {date: 2023-11-27, name: Gurunanak Jayanti}
+  - {date: 2023-12-25, name: Christmas}
+
+  # 2024 (16 weekday closures; Nov 1 Diwali Laxmi Pujan had evening Muhurat Trading)
+  - {date: 2024-01-22, name: Special Holiday (Pran Pratishtha ceremony)}
+  - {date: 2024-01-26, name: Republic Day}
+  - {date: 2024-03-08, name: Mahashivratri}
+  - {date: 2024-03-25, name: Holi}
+  - {date: 2024-03-29, name: Good Friday}
+  - {date: 2024-04-11, name: Id-Ul-Fitr (Ramzan Id)}
+  - {date: 2024-04-17, name: Shri Ram Navami}
+  - {date: 2024-05-01, name: Maharashtra Day}
+  - {date: 2024-05-20, name: Lok Sabha Polling Mumbai (NSE/CMTR/61518)}
+  - {date: 2024-06-17, name: Bakri Id}
+  - {date: 2024-07-17, name: Moharram}
+  - {date: 2024-08-15, name: Independence Day / Parsi New Year}
+  - {date: 2024-10-02, name: Mahatma Gandhi Jayanti}
+  - {date: 2024-11-15, name: Gurunanak Jayanti}
+  - {date: 2024-11-20, name: Maharashtra Legislative Assembly Elections}
+  - {date: 2024-12-25, name: Christmas}
+
+  # 2025 (13 weekday closures; Oct 21 Diwali Laxmi Pujan had evening Muhurat Trading)
+  - {date: 2025-02-26, name: Mahashivratri}
+  - {date: 2025-03-14, name: Holi}
+  - {date: 2025-03-31, name: Id-Ul-Fitr (Ramzan Id)}
+  - {date: 2025-04-10, name: Shri Mahavir Jayanti}
+  - {date: 2025-04-14, name: Dr. Baba Saheb Ambedkar Jayanti}
+  - {date: 2025-04-18, name: Good Friday}
+  - {date: 2025-05-01, name: Maharashtra Day}
+  - {date: 2025-08-15, name: Independence Day}
+  - {date: 2025-08-27, name: Ganesh Chaturthi}
+  - {date: 2025-10-02, name: Mahatma Gandhi Jayanti / Dussehra}
+  - {date: 2025-10-22, name: Diwali-Balipratipada}
+  - {date: 2025-11-05, name: Prakash Gurpurb Sri Guru Nanak Dev}
+  - {date: 2025-12-25, name: Christmas}
+
+  # 2026 (16 weekday closures per NSE/CMTR/71775 & NSE/CMTR/72260)
+  - {date: 2026-01-15, name: Municipal Corporation Election in Maharashtra}
+  - {date: 2026-01-26, name: Republic Day}
+  - {date: 2026-03-03, name: Holi}
+  - {date: 2026-03-26, name: Shri Ram Navami}
+  - {date: 2026-03-31, name: Shri Mahavir Jayanti}
+  - {date: 2026-04-03, name: Good Friday}
+  - {date: 2026-04-14, name: Dr. Baba Saheb Ambedkar Jayanti}
+  - {date: 2026-05-01, name: Maharashtra Day}
+  - {date: 2026-05-28, name: Bakri Id}
+  - {date: 2026-06-26, name: Muharram}
+  - {date: 2026-09-14, name: Ganesh Chaturthi}
+  - {date: 2026-10-02, name: Mahatma Gandhi Jayanti}
+  - {date: 2026-10-20, name: Dussehra}
+  - {date: 2026-11-10, name: Diwali-Balipratipada}
+  - {date: 2026-11-24, name: Prakash Gurpurb Sri Guru Nanak Dev}
+  - {date: 2026-12-25, name: Christmas}
+

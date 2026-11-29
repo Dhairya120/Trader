@@ -1,0 +1,337 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  API_URL,
+  fetchJson,
+  type OutlookContextResponse,
+  type OutlookDiagnosticsResponse,
+} from "../lib/types";
+
+const INSTRUMENTS: { exchange: string; symbol: string; label: string }[] = [
+  { exchange: "NSE", symbol: "NIFTY 50", label: "NIFTY 50" },
+  { exchange: "NSE", symbol: "NIFTY BANK", label: "NIFTY BANK" },
+  { exchange: "BSE", symbol: "SENSEX", label: "SENSEX" },
+];
+
+const HORIZONS: { key: "pre_market" | "intraday" | "next_session"; label: string }[] = [
+  { key: "pre_market", label: "Pre-Market" },
+  { key: "intraday", label: "Intraday 60m" },
+  { key: "next_session", label: "Next Session" },
+];
+
+export default function MarketOutlookPanel() {
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [horizon, setHorizon] = useState<"pre_market" | "intraday" | "next_session">("next_session");
+  const [data, setData] = useState<OutlookContextResponse | null>(null);
+  const [diag, setDiag] = useState<OutlookDiagnosticsResponse | null>(null);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const activeInst = INSTRUMENTS[selectedIdx] ?? INSTRUMENTS[0];
+
+  const loadLatest = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const qs = new URLSearchParams({
+        exchange: activeInst.exchange,
+        tradingsymbol: activeInst.symbol,
+        horizon,
+      });
+      const res = await fetchJson<OutlookContextResponse>(
+        `${API_URL}/api/outlook/latest?${qs.toString()}`,
+      );
+      setData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load outlook");
+    } finally {
+      setLoading(false);
+    }
+  }, [activeInst.exchange, activeInst.symbol, horizon]);
+
+  const loadDiagnostics = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams({
+        exchange: activeInst.exchange,
+        tradingsymbol: activeInst.symbol,
+        horizon,
+      });
+      const res = await fetchJson<OutlookDiagnosticsResponse>(
+        `${API_URL}/api/outlook/diagnostics?${qs.toString()}`,
+      );
+      setDiag(res);
+    } catch {
+      setDiag(null);
+    }
+  }, [activeInst.exchange, activeInst.symbol, horizon]);
+
+  useEffect(() => {
+    void loadLatest();
+  }, [loadLatest]);
+
+  useEffect(() => {
+    if (showDiagnostics) {
+      void loadDiagnostics();
+    }
+  }, [showDiagnostics, loadDiagnostics]);
+
+  const handleShadowRefresh = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const qs = new URLSearchParams({
+        exchange: activeInst.exchange,
+        tradingsymbol: activeInst.symbol,
+        horizon,
+      });
+      const res = await fetchJson<OutlookContextResponse>(
+        `${API_URL}/api/outlook/refresh?${qs.toString()}`,
+        { method: "POST" },
+      );
+      setData(res);
+      if (showDiagnostics) {
+        await loadDiagnostics();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Refresh failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <section className="mx-4 mb-6 border border-line bg-panel p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+        <div className="flex items-center gap-2">
+          <strong className="text-xs uppercase tracking-wide text-muted">
+            Market Outlook
+          </strong>
+          <span
+            data-testid="outlook-context-only"
+            className="border border-amber-300 px-1.5 py-0.5 text-[10px] text-amber-300"
+          >
+            {data?.edge_status === "EDGE" ? "EDGE VERIFIED" : "CONTEXT ONLY · NO PROVEN EDGE"}
+          </span>
+          {data?.ledger_status ? (
+            <span className="border border-line px-1.5 py-0.5 text-[10px] text-muted">
+              Ledger: {data.ledger_status}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {INSTRUMENTS.map((inst, idx) => (
+            <button
+              key={inst.symbol}
+              type="button"
+              onClick={() => setSelectedIdx(idx)}
+              className={`border px-2 py-0.5 ${
+                idx === selectedIdx
+                  ? "border-white bg-ink text-white"
+                  : "border-line text-muted"
+              }`}
+            >
+              {inst.label}
+            </button>
+          ))}
+          {HORIZONS.map((h) => (
+            <button
+              key={h.key}
+              type="button"
+              onClick={() => setHorizon(h.key)}
+              className={`border px-2 py-0.5 ${
+                horizon === h.key
+                  ? "border-white bg-ink text-white"
+                  : "border-line text-muted"
+              }`}
+            >
+              {h.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleShadowRefresh()}
+            className="border border-line px-2 py-0.5 text-muted hover:border-white"
+          >
+            {loading ? "Running..." : "Log Snapshot"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDiagnostics((prev) => !prev)}
+            className="border border-line px-2 py-0.5 text-muted hover:border-white"
+          >
+            {showDiagnostics ? "Hide Diagnostics" : "Diagnostics (Shadow & Baselines)"}
+          </button>
+        </div>
+      </div>
+
+      {error ? <p className="mt-2 text-xs text-down">{error}</p> : null}
+
+      {data ? (
+        <div className="mt-3 space-y-3 text-xs">
+          {data.is_no_call ? (
+            <div className="border border-amber-300 bg-ink p-2 text-amber-300">
+              <strong>NO_CALL:</strong> {data.no_call_reason}
+            </div>
+          ) : null}
+
+          {data.ledger_error ? (
+            <p className="text-amber-300">{data.ledger_error}</p>
+          ) : null}
+
+          {/* Requirement #1: Do NOT show directional probabilities on main UI while NO_PROVEN_EDGE */}
+          <div className="grid gap-3 md:grid-cols-3">
+            <div className="border border-line bg-ink p-2">
+              <div className="text-[11px] uppercase text-muted">Structure Context</div>
+              <div className="mt-1">
+                Trend: <strong>{data.structure.trend}</strong> ({data.structure.structure_label})
+              </div>
+              <div className="mt-1 text-muted">
+                Support:{" "}
+                {data.structure.support_zones.length > 0
+                  ? data.structure.support_zones.map((z) => z.level).join(", ")
+                  : "—"}
+              </div>
+              <div className="text-muted">
+                Resistance:{" "}
+                {data.structure.resistance_zones.length > 0
+                  ? data.structure.resistance_zones.map((z) => z.level).join(", ")
+                  : "—"}
+              </div>
+            </div>
+
+            <div className="border border-line bg-ink p-2">
+              <div className="text-[11px] uppercase text-muted">Scheduled Events</div>
+              <div className="mt-1">
+                Window risk:{" "}
+                <strong>
+                  {data.events.event_in_horizon_window ? "EVENT_RISK ACTIVE" : "Clear"}
+                </strong>
+              </div>
+              <div className="text-muted">
+                Next high-impact:{" "}
+                {data.events.minutes_to_next_high_event != null
+                  ? `${data.events.minutes_to_next_high_event}m`
+                  : "None in horizon"}
+              </div>
+              {data.events.unknown_events && data.events.unknown_events.length > 0 ? (
+                <div className="text-amber-300">
+                  {data.events.unknown_events.length} unscheduled event(s) flagged UNKNOWN
+                </div>
+              ) : null}
+            </div>
+
+            <div className="border border-line bg-ink p-2">
+              <div className="text-[11px] uppercase text-muted">News Tilt & Volatility Context</div>
+              <div className="mt-1">
+                News tilt (context only):{" "}
+                <strong>
+                  {data.news_tilt.tilt != null
+                    ? data.news_tilt.tilt.toFixed(2)
+                    : data.news_tilt.status}
+                </strong>
+              </div>
+              <div className="mt-1 text-muted">
+                Expected range ({data.volatility_context.expected_range_source}):{" "}
+                {data.volatility_context.status === "OK"
+                  ? `|ret| ~${data.volatility_context.expected_abs_ret_pct}% · HL ~${data.volatility_context.expected_hl_range_pct}%`
+                  : data.volatility_context.status}
+              </div>
+              <div className="text-[10px] text-muted">
+                Direction probabilities hidden while edge status is {data.edge_status}.
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-muted">{data.disclaimer}</p>
+
+          {/* Diagnostics View Only (Requirement #2): Shadow direction probabilities & Baselines */}
+          {showDiagnostics && diag ? (
+            <div className="space-y-2 border border-line bg-ink p-3">
+              <div className="flex items-center justify-between border-b border-line pb-1">
+                <strong className="text-[11px] uppercase tracking-wide text-muted">
+                  Diagnostics View (Shadow Mode & Baselines — Not Displayed on Main UI)
+                </strong>
+                <span className="text-[11px] text-muted">
+                  Hash: {diag.snapshot_hash.slice(0, 12)} · Train N={diag.train_bar_count}
+                </span>
+              </div>
+              <div className="grid gap-2 md:grid-cols-3">
+                <div className="border border-line p-2">
+                  <div className="text-[11px] text-muted">Shadow: Multinomial Logistic</div>
+                  {diag.shadow_direction_model.probs ? (
+                    <div className="num mt-1">
+                      UP {(diag.shadow_direction_model.probs.UP * 100).toFixed(1)}% · FLAT{" "}
+                      {(diag.shadow_direction_model.probs.FLAT * 100).toFixed(1)}% · DOWN{" "}
+                      {(diag.shadow_direction_model.probs.DOWN * 100).toFixed(1)}%
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-muted">Disabled (insufficient history)</div>
+                  )}
+                </div>
+                <div className="border border-line p-2">
+                  <div className="text-[11px] text-muted">Baseline: Climatology</div>
+                  <div className="num mt-1">
+                    UP {(diag.baselines.climatology.UP * 100).toFixed(1)}% · FLAT{" "}
+                    {(diag.baselines.climatology.FLAT * 100).toFixed(1)}% · DOWN{" "}
+                    {(diag.baselines.climatology.DOWN * 100).toFixed(1)}%
+                  </div>
+                </div>
+                <div className="border border-line p-2">
+                  <div className="text-[11px] text-muted">Baseline: Smoothed Persistence</div>
+                  <div className="num mt-1">
+                    UP {(diag.baselines.smoothed_persistence.UP * 100).toFixed(1)}% · FLAT{" "}
+                    {(diag.baselines.smoothed_persistence.FLAT * 100).toFixed(1)}% · DOWN{" "}
+                    {(diag.baselines.smoothed_persistence.DOWN * 100).toFixed(1)}%
+                  </div>
+                </div>
+              </div>
+              <div className="border border-line p-2">
+                <div className="text-[11px] text-muted">
+                  Shadow Volatility: HAR Log-Ridge (vs Active Calibrated ATR)
+                </div>
+                {diag.shadow_volatility_model.abs_ret_pct != null ? (
+                  <div className="num mt-1">
+                    HAR Shadow: |ret| {diag.shadow_volatility_model.abs_ret_pct}% · HL{" "}
+                    {diag.shadow_volatility_model.hl_range_pct}% · Active Calibrated ATR: |ret|{" "}
+                    {diag.volatility_context.expected_abs_ret_pct}% · HL{" "}
+                    {diag.volatility_context.expected_hl_range_pct}%
+                  </div>
+                ) : (
+                  <div className="mt-1 text-muted">Shadow volatility model disabled (insufficient history)</div>
+                )}
+              </div>
+              <div className="border border-line p-2">
+                <div className="text-[11px] text-muted">
+                  Forward Scorecard ({diag.ledger_status})
+                </div>
+                {diag.scorecard ? (
+                  <div className="num mt-1">
+                    Resolved N={diag.scorecard.resolved_n}/{diag.scorecard.min_edge_n} · Edge:{" "}
+                    {diag.scorecard.edge_status} · Sim excluded:{" "}
+                    {diag.scorecard.simulated_excluded_count}
+                    {diag.scorecard.model_metrics && diag.scorecard.climatology_metrics
+                      ? ` · Model LL ${diag.scorecard.model_metrics.log_loss.toFixed(4)} vs Clim LL ${diag.scorecard.climatology_metrics.log_loss.toFixed(4)}`
+                      : ""}
+                  </div>
+                ) : (
+                  <div className="mt-1 text-amber-300">
+                    PostgreSQL/TimescaleDB offline — ledger and forward scorecard require live Postgres.
+                  </div>
+                )}
+              </div>
+              {diag.recent_ledger_rows.length > 0 ? (
+                <div className="text-[11px] text-muted">
+                  Recent ledger rows: {diag.recent_ledger_rows.length} (including sibling baselines)
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+

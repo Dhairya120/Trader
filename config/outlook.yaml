@@ -35,12 +35,13 @@ horizons:
 
 model:
   l2_reg: 1.0
-  max_iter: 400
-  tol: 0.000001
+  max_iter: 500
+  tol: 0.0001
   min_walkforward_folds: 3
   calibration_bins: 10
   max_calibration_ece: 0.12
   max_missing_feature_ratio: 0.45
+  persistence_smoothing_alpha: 0.35
 
 gating:
   event_buffer_minutes: 60
@@ -64,4 +65,8 @@ news:
 scorecard:
   min_edge_n: 100
   edge_bootstrap_resamples: 2000
+
+volatility:
+  expected_range_source: "calibrated_trailing_atr"
+  har_shadow_only: true
 

@@ -25,12 +25,13 @@ class HorizonConfig:
 @dataclass(frozen=True)
 class ModelConfig:
     l2_reg: float = 1.0
-    max_iter: int = 400
-    tol: float = 1e-6
+    max_iter: int = 500
+    tol: float = 1e-4
     min_walkforward_folds: int = 3
     calibration_bins: int = 10
     max_calibration_ece: float = 0.12
     max_missing_feature_ratio: float = 0.45
+    persistence_smoothing_alpha: float = 0.35
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,12 @@ class ScorecardConfig:
 
 
 @dataclass(frozen=True)
+class VolatilityConfig:
+    expected_range_source: str = "calibrated_trailing_atr"
+    har_shadow_only: bool = True
+
+
+@dataclass(frozen=True)
 class OutlookConfig:
     flat_atr_multiple: float
     horizons: dict[str, HorizonConfig]
@@ -76,6 +83,7 @@ class OutlookConfig:
     gating: GatingConfig
     news: NewsOutlookConfig
     scorecard: ScorecardConfig
+    volatility: VolatilityConfig = field(default_factory=VolatilityConfig)
 
 
 def _default_horizons() -> dict[str, HorizonConfig]:
@@ -148,12 +156,13 @@ def load_outlook_config(path: Path) -> OutlookConfig:
     m = raw.get("model") or {}
     model = ModelConfig(
         l2_reg=float(m.get("l2_reg", 1.0)),
-        max_iter=int(m.get("max_iter", 400)),
-        tol=float(m.get("tol", 1e-6)),
+        max_iter=int(m.get("max_iter", 500)),
+        tol=float(m.get("tol", 1e-4)),
         min_walkforward_folds=int(m.get("min_walkforward_folds", 3)),
         calibration_bins=int(m.get("calibration_bins", 10)),
         max_calibration_ece=float(m.get("max_calibration_ece", 0.12)),
         max_missing_feature_ratio=float(m.get("max_missing_feature_ratio", 0.45)),
+        persistence_smoothing_alpha=float(m.get("persistence_smoothing_alpha", 0.35)),
     )
 
     g = raw.get("gating") or {}
@@ -187,6 +196,12 @@ def load_outlook_config(path: Path) -> OutlookConfig:
         edge_bootstrap_resamples=int(s.get("edge_bootstrap_resamples", 2000)),
     )
 
+    v = raw.get("volatility") or {}
+    volatility = VolatilityConfig(
+        expected_range_source=str(v.get("expected_range_source", "calibrated_trailing_atr")),
+        har_shadow_only=bool(v.get("har_shadow_only", True)),
+    )
+
     return OutlookConfig(
         flat_atr_multiple=flat_default,
         horizons=horizons,
@@ -194,5 +209,6 @@ def load_outlook_config(path: Path) -> OutlookConfig:
         gating=gating,
         news=news,
         scorecard=scorecard,
+        volatility=volatility,
     )
 

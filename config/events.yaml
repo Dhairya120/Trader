@@ -98,24 +98,26 @@ events:
   - name: "US FOMC Policy Decision (Jan 2027)"
     category: "fomc"
     impact: "high"
-    status: "CONFIRMED"
+    status: "TENTATIVE"
     date: "2027-01-27"
     time_local: "14:00"
     timezone: "America/New_York"
     affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
     source_url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
     verified_on: "2026-11-29"
+    notes: "2027 FOMC dates are tentative per Fed footnote (confirmed only at preceding meeting)"
 
   - name: "US FOMC Policy Decision (Mar 2027)"
     category: "fomc"
     impact: "high"
-    status: "CONFIRMED"
+    status: "TENTATIVE"
     date: "2027-03-17"
     time_local: "14:00"
     timezone: "America/New_York"
     affects: ["NIFTY 50", "NIFTY BANK", "SENSEX"]
     source_url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
     verified_on: "2026-11-29"
+    notes: "2027 FOMC dates are tentative per Fed footnote (confirmed only at preceding meeting)"
 
   # --- US BLS CPI Releases (08:30 America/New_York) ---
   - name: "US CPI Release (Nov 2026 data)"

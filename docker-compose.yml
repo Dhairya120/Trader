@@ -7,7 +7,7 @@ services:
       - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_USER: trader
-      POSTGRES_PASSWORD: change_me
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: market
     volumes:
       - market_pg:/var/lib/postgresql/data

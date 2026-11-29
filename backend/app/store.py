@@ -11,6 +11,14 @@ from backtest.engine import BacktestResult
 from ingest.candles import Bar
 from market.session import IST
 from news.ingest import NewsItemRecord
+from outlook.ledger import (
+    LedgerRequiresPostgresError,
+    append_forecast_bundle,
+    append_outcome,
+    list_forecasts,
+    list_resolved_pairs,
+    list_unresolved_forecasts,
+)
 from paper.blotter import PaperTradeRecord
 from paper.journal import JournalEntryRecord
 from providers.base import InstrumentRecord, QuoteRecord
@@ -464,6 +472,36 @@ class MemoryStore:
 
     def list_corporate_actions(self, instrument_id: int) -> list[CorporateActionRecord]:
         return list(self.corporate_actions.get(instrument_id, []))
+
+    def append_outlook_forecasts(self, entries) -> list[int]:
+        del entries
+        raise LedgerRequiresPostgresError(
+            "Market Outlook append-only ledger requires PostgreSQL/TimescaleDB (no MemoryStore)."
+        )
+
+    def list_unresolved_outlook_forecasts(self, *, as_of: datetime, limit: int = 200):
+        del as_of, limit
+        raise LedgerRequiresPostgresError(
+            "Market Outlook append-only ledger requires PostgreSQL/TimescaleDB (no MemoryStore)."
+        )
+
+    def append_outlook_outcome(self, outcome) -> bool:
+        del outcome
+        raise LedgerRequiresPostgresError(
+            "Market Outlook append-only ledger requires PostgreSQL/TimescaleDB (no MemoryStore)."
+        )
+
+    def list_outlook_forecasts(self, **kwargs):
+        del kwargs
+        raise LedgerRequiresPostgresError(
+            "Market Outlook append-only ledger requires PostgreSQL/TimescaleDB (no MemoryStore)."
+        )
+
+    def list_resolved_outlook_pairs(self, **kwargs):
+        del kwargs
+        raise LedgerRequiresPostgresError(
+            "Market Outlook append-only ledger requires PostgreSQL/TimescaleDB (no MemoryStore)."
+        )
 
 
 class PostgresStore(MemoryStore):
@@ -1345,3 +1383,18 @@ class PostgresStore(MemoryStore):
         ).fetchone()
         super().save_backtest_run(res)
         return int(row["id"])
+
+    def append_outlook_forecasts(self, entries) -> list[int]:
+        return append_forecast_bundle(self, entries)
+
+    def list_unresolved_outlook_forecasts(self, *, as_of: datetime, limit: int = 200):
+        return list_unresolved_forecasts(self, as_of=as_of, limit=limit)
+
+    def append_outlook_outcome(self, outcome) -> bool:
+        return append_outcome(self, outcome)
+
+    def list_outlook_forecasts(self, **kwargs):
+        return list_forecasts(self, **kwargs)
+
+    def list_resolved_outlook_pairs(self, **kwargs):
+        return list_resolved_pairs(self, **kwargs)

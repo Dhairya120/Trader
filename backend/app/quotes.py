@@ -150,8 +150,9 @@ def dashboard_rows(
     calendar: Calendar,
     extra_keys: list[tuple[str, str]] | None = None,
     live_cache: dict[tuple[str, str], QuoteRecord] | None = None,
+    now: datetime | None = None,
 ) -> tuple[SessionSnapshot, list[dict], list[dict]]:
-    now = datetime.now(IST)
+    now = (now or datetime.now(IST)).astimezone(IST)
     session = evaluate_session(now, calendar)
     status = provider.status()
     resolved = resolve(store.symbol_map())

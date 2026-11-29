@@ -1,12 +1,13 @@
-"""Expanding-window walk-forward validation with purge/embargo and reliability tables."""
+"""Expanding-window walk-forward validation with purge/embargo, calibration, and bootstrap CI."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import date, datetime, time
 
+import numpy as np
 from ingest.candles import Bar
 from market.session import IST
 
@@ -61,9 +62,36 @@ class WalkForwardReport:
     persistence_metrics: BaselineMetrics | None
     beats_climatology: bool
     beats_persistence: bool
+    logloss_diff_vs_climatology: float | None
+    logloss_diff_ci_95: tuple[float, float] | None
+    edge_verdict: str  # edge | no edge | insufficient_history
     calibration_ece: float | None
     reliability_table: tuple[CalibrationBin, ...]
     folds: tuple[WalkForwardFoldSummary, ...]
+
+
+def smoothed_persistence_probs(
+    last_class_idx: int | None,
+    clim_probs: Sequence[float],
+    alpha: float = 0.35,
+) -> list[float]:
+    """Compute smoothed persistence baseline probabilities.
+
+    Formula:
+        p_pers(k | t) = (1 - alpha) * 1[k == y_last(t)] + alpha * pi_train(k)
+    where `y_last(t)` is the most recent realized class whose target window closed at
+    or before decision time `t`, and `pi_train` is the expanding training-fold climatology.
+    Falls back to `pi_train` when no prior realized outcome exists before `t`.
+    """
+    if last_class_idx is None:
+        return [float(p) for p in clim_probs]
+    a = max(0.0, min(1.0, alpha))
+    vec = [
+        round((1.0 - a) * (1.0 if k == last_class_idx else 0.0) + a * float(clim_probs[k]), 6)
+        for k in range(3)
+    ]
+    total = sum(vec) or 1.0
+    return [round(v / total, 6) for v in vec]
 
 
 def multiclass_log_loss(y_indices: Sequence[int], probs: Sequence[Sequence[float]]) -> float:
@@ -82,6 +110,44 @@ def multiclass_brier(y_indices: Sequence[int], probs: Sequence[Sequence[float]])
             diff = float(row[k]) - target
             total += diff * diff
     return round(total / len(y_indices), 6)
+
+
+def paired_logloss_bootstrap_ci(
+    y_indices: Sequence[int],
+    model_probs: Sequence[Sequence[float]],
+    baseline_probs: Sequence[Sequence[float]],
+    *,
+    n_resamples: int = 2000,
+    seed: int = 42,
+) -> tuple[float, tuple[float, float]]:
+    """Return (mean(L_model - L_base), (ci_95_low, ci_95_high)) via paired bootstrap.
+
+    Negative differences indicate lower (better) log loss than baseline.
+    """
+    n = len(y_indices)
+    if n == 0:
+        return 0.0, (0.0, 0.0)
+    l_model = np.array(
+        [
+            -math.log(max(1e-6, min(1.0 - 1e-6, float(p[y]))))
+            for y, p in zip(y_indices, model_probs)
+        ],
+        dtype=float,
+    )
+    l_base = np.array(
+        [
+            -math.log(max(1e-6, min(1.0 - 1e-6, float(p[y]))))
+            for y, p in zip(y_indices, baseline_probs)
+        ],
+        dtype=float,
+    )
+    diffs = l_model - l_base
+    mean_diff = float(np.mean(diffs))
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n, size=(max(100, n_resamples), n))
+    boot_means = np.mean(diffs[idx], axis=1)
+    lo, hi = np.quantile(boot_means, [0.025, 0.975])
+    return round(mean_diff, 6), (round(float(lo), 6), round(float(hi), 6))
 
 
 def compute_reliability_table(
@@ -130,6 +196,7 @@ def _supervised_samples(
     bars: Sequence[Bar],
     nifty_bars: Sequence[Bar] | None,
     bank_bars: Sequence[Bar] | None,
+    india_vix_by_date: Mapping[date, float] | None,
     calendar: EventsCalendar | None,
     event_buffer_minutes: int,
     warmup: int = 25,
@@ -150,27 +217,34 @@ def _supervised_samples(
         c1 = float(target_bar.close or 0)
         if c0 <= 0 or c1 <= 0:
             continue
+        decision_day = decision_bar.open_time.astimezone(IST).date()
         if horizon == "pre_market":
             target_day = target_bar.open_time.astimezone(IST).date()
             decision_dt = datetime.combine(target_day, time(8, 45), tzinfo=IST)
             target_dt = datetime.combine(target_day, time(15, 30), tzinfo=IST)
+            # Pre-market only knows prior session's VIX close (decision_day)
+            vix_val = india_vix_by_date.get(decision_day) if india_vix_by_date else None
         elif horizon == "next_session":
-            decision_day = decision_bar.open_time.astimezone(IST).date()
             target_day = target_bar.open_time.astimezone(IST).date()
             decision_dt = datetime.combine(decision_day, time(15, 35), tzinfo=IST)
             target_dt = datetime.combine(target_day, time(15, 30), tzinfo=IST)
+            vix_val = india_vix_by_date.get(decision_day) if india_vix_by_date else None
         else:
             decision_dt = decision_bar.open_time
             target_dt = target_bar.open_time
+            vix_val = india_vix_by_date.get(decision_day) if india_vix_by_date else None
 
+        # Pass up to 350 trailing bars (covers EMA-200 + 120-bar structure)
+        win_start_idx = max(0, i - 349)
         snap = build_features(
             exchange=exchange,
             tradingsymbol=tradingsymbol,
             horizon=horizon,
             as_of=decision_dt,
-            bars=ordered[: i + 1],
+            bars=ordered[win_start_idx : i + 1],
             nifty_bars=nifty_bars,
             bank_bars=bank_bars,
+            quote_india_vix=vix_val,
             calendar=calendar,
             event_buffer_minutes=event_buffer_minutes,
         )
@@ -190,6 +264,7 @@ def run_walk_forward_validation(
     outlook_config: OutlookConfig,
     nifty_bars: Sequence[Bar] | None = None,
     bank_bars: Sequence[Bar] | None = None,
+    india_vix_by_date: Mapping[date, float] | None = None,
     calendar: EventsCalendar | None = None,
     warmup: int = 25,
 ) -> WalkForwardReport:
@@ -205,6 +280,7 @@ def run_walk_forward_validation(
         bars=bars,
         nifty_bars=nifty_bars,
         bank_bars=bank_bars,
+        india_vix_by_date=india_vix_by_date,
         calendar=calendar,
         event_buffer_minutes=outlook_config.gating.event_buffer_minutes,
         warmup=warmup,
@@ -232,13 +308,16 @@ def run_walk_forward_validation(
             persistence_metrics=None,
             beats_climatology=False,
             beats_persistence=False,
+            logloss_diff_vs_climatology=None,
+            logloss_diff_ci_95=None,
+            edge_verdict="insufficient_history",
             calibration_ece=None,
             reliability_table=(),
             folds=(),
         )
 
     eval_pool = len(samples) - (h_cfg.min_train_bars + total_gap)
-    n_folds = max(m_cfg.min_walkforward_folds, min(6, eval_pool // 15))
+    n_folds = max(m_cfg.min_walkforward_folds, min(8, eval_pool // 15))
     fold_size = max(5, eval_pool // n_folds)
 
     y_all: list[int] = []
@@ -284,6 +363,8 @@ def run_walk_forward_validation(
         for row in train_slice:
             counts[CLASS_TO_IDX[row[3]]] += 1
         clim_probs = [max(1e-6, c / len(train_slice)) for c in counts]
+        c_sum = sum(clim_probs) or 1.0
+        clim_probs = [round(p / c_sum, 6) for p in clim_probs]
 
         for idx_in_samples, row in enumerate(eval_slice, start=eval_cursor):
             bar_idx, _t_dt, snap, lbl, _ret = row
@@ -291,22 +372,15 @@ def run_walk_forward_validation(
             model_probs_all.append([probs_dict[c] for c in CLASSES])
             clim_probs_all.append(clim_probs)
 
-            # Persistence uses ONLY latest realized class resolved BEFORE decision_time
             prev_resolved = [
                 prev
                 for prev in samples[:idx_in_samples]
                 if prev[1] <= snap.as_of and prev[0] < bar_idx
             ]
-            if prev_resolved:
-                last_lbl_idx = CLASS_TO_IDX[prev_resolved[-1][3]]
-                # Smooth persistence distribution blended with training climatology
-                p_vec = [
-                    round(0.65 * (1.0 if k == last_lbl_idx else 0.0) + 0.35 * clim_probs[k], 6)
-                    for k in range(3)
-                ]
-            else:
-                p_vec = clim_probs
-            pers_probs_all.append(p_vec)
+            last_idx = CLASS_TO_IDX[prev_resolved[-1][3]] if prev_resolved else None
+            pers_probs_all.append(
+                smoothed_persistence_probs(last_idx, clim_probs, m_cfg.persistence_smoothing_alpha)
+            )
             y_all.append(CLASS_TO_IDX[lbl])
 
         fold_num += 1
@@ -340,6 +414,9 @@ def run_walk_forward_validation(
             persistence_metrics=None,
             beats_climatology=False,
             beats_persistence=False,
+            logloss_diff_vs_climatology=None,
+            logloss_diff_ci_95=None,
+            edge_verdict="insufficient_history",
             calibration_ece=None,
             reliability_table=(),
             folds=(),
@@ -362,7 +439,7 @@ def run_walk_forward_validation(
         _acc(clim_probs_all),
     )
     p_metrics = BaselineMetrics(
-        "persistence",
+        "smoothed_persistence",
         multiclass_log_loss(y_all, pers_probs_all),
         multiclass_brier(y_all, pers_probs_all),
         _acc(pers_probs_all),
@@ -374,7 +451,16 @@ def run_walk_forward_validation(
         num_bins=m_cfg.calibration_bins,
     )
     calibrated = ece <= m_cfg.max_calibration_ece
+    beats_clim = m_metrics.log_loss < c_metrics.log_loss
     beats_pers = m_metrics.log_loss < p_metrics.log_loss
+    diff_mean, diff_ci = paired_logloss_bootstrap_ci(
+        y_all,
+        model_probs_all,
+        clim_probs_all,
+        n_resamples=outlook_config.scorecard.edge_bootstrap_resamples,
+    )
+    has_edge = beats_clim and diff_ci[1] < 0.0
+    edge_verdict = "edge" if has_edge else "no edge"
 
     status = "OK" if calibrated else "UNCALIBRATED"
     reason = (
@@ -394,13 +480,12 @@ def run_walk_forward_validation(
         model_metrics=m_metrics,
         climatology_metrics=c_metrics,
         persistence_metrics=p_metrics,
-        beats_climatology=beats_climatology_val(m_metrics, c_metrics),
+        beats_climatology=beats_clim,
         beats_persistence=beats_pers,
+        logloss_diff_vs_climatology=diff_mean,
+        logloss_diff_ci_95=diff_ci,
+        edge_verdict=edge_verdict,
         calibration_ece=ece,
         reliability_table=rel_table,
         folds=tuple(fold_summaries),
     )
-
-
-def beats_climatology_val(model_m: BaselineMetrics, clim_m: BaselineMetrics) -> bool:
-    return model_m.log_loss < clim_m.log_loss

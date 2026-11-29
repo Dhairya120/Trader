@@ -408,6 +408,110 @@ export type ScenarioResponse = {
   }[];
 };
 
+export type OutlookContextResponse = {
+  exchange: string;
+  tradingsymbol: string;
+  horizon: "pre_market" | "intraday" | "next_session";
+  decision_time: string;
+  target_time: string;
+  direction_mode: "CONTEXT_ONLY" | "ACTIVE";
+  edge_status: "NO_PROVEN_EDGE" | "PROVISIONAL" | "EDGE";
+  show_probabilities: boolean;
+  status: string;
+  is_no_call: boolean;
+  no_call_reason: string | null;
+  gate_reasons: string[];
+  gating_flags: Record<string, boolean>;
+  data_freshness: Freshness;
+  is_simulated: boolean;
+  ledger_status: string;
+  ledger_persisted: boolean;
+  ledger_error: string | null;
+  probs: Record<"UP" | "FLAT" | "DOWN", number> | null;
+  prob_intervals: Record<"UP" | "FLAT" | "DOWN", [number, number]> | null;
+  structure: {
+    trend: string;
+    structure_label: string;
+    support_zones: { kind: string; level: string; zone_low: string; zone_high: string; touches: number }[];
+    resistance_zones: { kind: string; level: string; zone_low: string; zone_high: string; touches: number }[];
+  };
+  events: {
+    event_in_horizon_window?: boolean;
+    has_unknown_major_event?: boolean;
+    minutes_to_next_high_event?: number | null;
+    active_events?: { name: string; category: string; impact: string; status: string }[];
+    unknown_events?: { name: string; status: string }[];
+  };
+  news_tilt: {
+    status: string;
+    tilt: number | null;
+    in_probability: boolean;
+  };
+  volatility_context: {
+    status: string;
+    expected_range_source: string;
+    har_shadow_only: boolean;
+    expected_abs_ret_pct: number | null;
+    expected_hl_range_pct: number | null;
+    atr_abs_scale: number | null;
+    atr_hl_scale: number | null;
+    note: string | null;
+  };
+  disclaimer: string;
+};
+
+export type OutlookDiagnosticsResponse = OutlookContextResponse & {
+  forecast_group_id: string;
+  snapshot_hash: string;
+  train_bar_count: number;
+  shadow_direction_model: {
+    model_name: string;
+    model_version: string;
+    shadow_mode: boolean;
+    probs: Record<"UP" | "FLAT" | "DOWN", number> | null;
+    prob_intervals: Record<"UP" | "FLAT" | "DOWN", [number, number]> | null;
+    bias_label: string | null;
+  };
+  shadow_volatility_model: {
+    model_name: string;
+    shadow_mode: boolean;
+    abs_ret_pct: number | null;
+    hl_range_pct: number | null;
+    baselines: Record<string, { abs_ret_pct: number | null; hl_range_pct: number | null }>;
+  };
+  baselines: {
+    climatology: Record<"UP" | "FLAT" | "DOWN", number>;
+    smoothed_persistence: Record<"UP" | "FLAT" | "DOWN", number>;
+  };
+  scorecard: {
+    edge_status: string;
+    resolved_n: number;
+    min_edge_n: number;
+    simulated_excluded_count: number;
+    model_metrics: { name: string; log_loss: number; brier_score: number; accuracy: number } | null;
+    climatology_metrics: { name: string; log_loss: number; brier_score: number; accuracy: number } | null;
+    persistence_metrics: { name: string; log_loss: number; brier_score: number; accuracy: number } | null;
+    logloss_diff_vs_best_baseline: number | null;
+    logloss_diff_ci_95: [number, number] | null;
+  } | null;
+  recent_ledger_rows: {
+    id: number;
+    forecast_group_id: string;
+    created_at_utc: string;
+    forecast_type: string;
+    model_name: string;
+    model_role: string;
+    prob_up: number | null;
+    prob_flat: number | null;
+    prob_down: number | null;
+    vol_pred_abs_pct: number | null;
+    vol_pred_hl_pct: number | null;
+    bias_label: string;
+    no_call_reason: string | null;
+    is_simulated: boolean;
+  }[];
+};
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:5000";
 
 export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {

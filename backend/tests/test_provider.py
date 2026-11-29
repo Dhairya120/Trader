@@ -253,7 +253,8 @@ def test_watchlist_crud_and_candle_resampling_endpoints():
     settings = Settings(app_env="development", data_provider="simulated", app_secret="test-secret")
     store = MemoryStore()
     provider = build_provider(settings)
-    with TestClient(create_app(settings, store, provider)) as client:
+    frozen_now = datetime(2026, 11, 27, 11, 0, tzinfo=IST)
+    with TestClient(create_app(settings, store, provider, clock=lambda: frozen_now)) as client:
         # Watchlist create, item add, search, delete
         created = client.post("/api/watchlists", json={"name": "Swing"}).json()
         assert created["name"] == "Swing"
@@ -271,7 +272,7 @@ def test_watchlist_crud_and_candle_resampling_endpoints():
         # Seed 1m bars and verify /api/candles resamples 5m anchored at 09:15 IST
         infy = store.get("NSE", "INFY")
         assert infy is not None
-        start = datetime.now(IST).replace(hour=9, minute=15, second=0, microsecond=0)
+        start = frozen_now.replace(hour=9, minute=15, second=0, microsecond=0)
         one_min = [
             Bar(
                 open_time=start + timedelta(minutes=idx),
@@ -303,6 +304,49 @@ def test_watchlist_crud_and_candle_resampling_endpoints():
         assert all(row["freshness"] == "SIMULATED" for row in quotes["indices"])
 
         assert client.delete(f"/api/watchlists/{created['id']}").status_code == 200
+
+
+def test_candles_and_session_at_0026_ist_with_frozen_clock():
+    settings = Settings(app_env="development", data_provider="simulated", app_secret="test-secret")
+    store = MemoryStore()
+    provider = build_provider(settings)
+    post_midnight_now = datetime(2026, 11, 29, 0, 26, tzinfo=IST)
+    with TestClient(
+        create_app(settings, store, provider, clock=lambda: post_midnight_now)
+    ) as client:
+        sess = client.get("/api/session").json()
+        assert sess["state"] == "CLOSED_WEEKEND"
+
+        # Seed prior Friday's 09:15-09:19 IST bars and verify /api/candles finds them at 00:26 IST
+        infy = store.get("NSE", "INFY")
+        if infy is None:
+            client.post(
+                "/api/watchlists/1/items",
+                json={"exchange": "NSE", "tradingsymbol": "INFY"},
+            )
+            infy = store.get("NSE", "INFY")
+        assert infy is not None
+        prev_session_start = datetime(2026, 11, 27, 9, 15, tzinfo=IST)
+        one_min = [
+            Bar(
+                open_time=prev_session_start + timedelta(minutes=idx),
+                open=Decimal("1500") + Decimal(idx),
+                high=Decimal("1505") + Decimal(idx),
+                low=Decimal("1499") + Decimal(idx),
+                close=Decimal("1501") + Decimal(idx),
+                volume=Decimal("100"),
+                is_gap=False,
+                source="fixture",
+            )
+            for idx in range(5)
+        ]
+        store.save_candles(infy.id, "1m", one_min)
+        res = client.get("/api/candles", params={"instrument": "NSE:INFY", "timeframe": "5m"})
+        assert res.status_code == 200
+        bars = res.json()["candles"]
+        assert len(bars) == 1
+        assert bars[0]["open"] == "1500"
+        assert bars[0]["close"] == "1505"
 
 
 def test_cors_origins_cover_loopback_and_reject_wildcard():

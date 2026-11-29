@@ -56,3 +56,20 @@ Run `python scripts/kite_smoke_test.py --stream-seconds 60` between **09:15 and 
 
 ## What this does not cover
 Market breadth, FII/DII flows, global markets/commodities/USD-INR, news and fundamentals each need their own source. They are listed in `docs/PRD.md` §4 and will be handled in later phases. Until then those widgets must show `UNAVAILABLE`, not guesses.
+
+---
+
+## Research-Only Offline CSVs (`data/research/`) — UNOFFICIAL
+
+> [!WARNING]
+> **Research-only & unofficial:** The historical daily CSVs under `data/research/` (`NIFTY_50_daily.csv`, `NIFTY_BANK_daily.csv`, `INDIA_VIX_daily.csv`, `SENSEX_daily.csv`) were downloaded from Yahoo Finance's unofficial public v8 chart API strictly for offline walk-forward research (Gate 2 and Stage 2b). They are **never** served at runtime by the API or worker and must **not** be treated as exchange-grade truth.
+>
+> Documented gaps observed in the Yahoo files: `2025-02-01` (Saturday Budget session) present in `^NSEI` is null in `^NSEBANK`/`^INDIAVIX`/`^BSESN`; `^INDIAVIX` omits 5 open NSE weekdays (`2022-12-26`, `2024-01-01`, `2024-02-19`, `2025-01-01`, `2026-01-01`); `^BSESN` omits `2024-01-01`.
+
+### Mandatory Re-Run Checklist on Official Broker / NSE Data Before Live Use
+Before treating any Market Outlook probability, volatility estimate, or scorecard as live-eligible:
+1. **Sync official broker/exchange candles:** Connect paid Kite Connect (`DATA_PROVIDER=kite`) and pull full `1d` and `15m` historical bars (`provider.historical(...)` / official NSE Bhavcopy & India VIX archives) into PostgreSQL `candles` with `source='kite'` and verified `reconciled_at` timestamps.
+2. **Re-verify calendar & completeness:** Confirm zero omitted NSE/BSE trading sessions (including New Year's Day, Budget Saturday/Sunday special sessions, and Muhurat Trading) and zero US-holiday drops in `INDIA VIX`.
+3. **Re-run Gate 2 & Stage 2b validation:** Execute the expanding-window walk-forward (`purge`, `embargo`) on the broker/NSE database candles for `pre_market` (`1d`), `next_session` (`1d`), `intraday` (`15m`, once sufficient 15m history is accumulated), and Stage 2b volatility (`abs_ret`, `hl_range`).
+4. **Verify live PostgreSQL ledger & outcomes:** Confirm `timescaledb` is active (`docker compose up -d`), `outlook_forecasts` immutability triggers reject `UPDATE`/`DELETE`, paired baseline rows (`climatology`, `smoothed_persistence`) resolve against official reconciled `1d`/`15m` closes in `outlook_outcomes`, and `is_simulated=false` holds on every production row.
+5. **Confirm edge gate:** Keep directional probabilities hidden from the main UI (`CONTEXT_ONLY` mode) unless forward non-simulated resolved outcomes reach `N >= 100` and beat both baselines cleanly.

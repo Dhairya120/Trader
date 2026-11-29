@@ -11,6 +11,7 @@ import {
 } from "react";
 import PriceChart from "./PriceChart";
 import Phase45Panels from "./Phase45Panels";
+import MarketOutlookPanel from "./MarketOutlookPanel";
 import {
   type AiSummaryResponse,
   type AnalysisPayload,
@@ -986,6 +987,8 @@ export default function Dashboard() {
         timeframe={timeframe}
         onSelectSetup={setActiveSetup}
       />
+
+      <MarketOutlookPanel />
     </main>
   );
 }

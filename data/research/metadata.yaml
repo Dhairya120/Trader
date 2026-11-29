@@ -1,0 +1,68 @@
+# Research data metadata — UNOFFICIAL / RESEARCH-ONLY
+# STATUS: UNOFFICIAL THIRD-PARTY ARCHIVE (Yahoo Finance). DO NOT USE IN LIVE/PRODUCTION OR PAPER GATING.
+# Source: Yahoo Finance v8 chart API (public unofficial historical daily OHLCV)
+# Downloaded on: 2026-11-29
+# Period: 2021-11-29 to 2026-11-27
+
+usage_classification: "RESEARCH_ONLY_UNOFFICIAL"
+official_rerun_required: true
+known_discrepancies:
+  - "2025-02-01 (Saturday Union Budget special session) present in ^NSEI, omitted by Yahoo in ^NSEBANK, ^INDIAVIX, ^BSESN"
+  - "^INDIAVIX omits 5 open NSE weekdays (2022-12-26, 2024-01-01, 2024-02-19, 2025-01-01, 2026-01-01)"
+  - "^BSESN omits 2024-01-01 open trading day"
+  - "No NSE exchange settlement/reconciliation guarantee or intraday 15m fidelity"
+
+files:
+  NIFTY_50_daily.csv:
+    yahoo_symbol: "^NSEI"
+    description: "NIFTY 50 Index daily OHLCV"
+    source_url: "https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI"
+    download_date: "2026-11-29"
+    interval: "1d"
+    null_ohlc_rows_dropped: 1
+    non_holiday_weekday_gaps: []
+    notes: "1 Yahoo null-OHLC holiday placeholder dropped (2026-01-15). Includes 2025-02-01 Saturday Budget special session. 0 non-holiday weekday gaps vs NSE holidays."
+
+  NIFTY_BANK_daily.csv:
+    yahoo_symbol: "^NSEBANK"
+    description: "NIFTY BANK Index daily OHLCV"
+    source_url: "https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEBANK"
+    download_date: "2026-11-29"
+    interval: "1d"
+    null_ohlc_rows_dropped: 2
+    non_holiday_weekday_gaps: []
+    notes: "2 Yahoo null-OHLC rows dropped (2025-02-01 Saturday Budget session, 2026-01-15 holiday). 0 non-holiday weekday gaps vs NSE holidays."
+
+  INDIA_VIX_daily.csv:
+    yahoo_symbol: "^INDIAVIX"
+    description: "India VIX daily values"
+    source_url: "https://query1.finance.yahoo.com/v8/finance/chart/%5EINDIAVIX"
+    download_date: "2026-11-29"
+    interval: "1d"
+    null_ohlc_rows_dropped: 7
+    non_holiday_weekday_gaps:
+      - "2022-12-26"
+      - "2024-01-01"
+      - "2024-02-19"
+      - "2025-01-01"
+      - "2026-01-01"
+    notes: "Yahoo omitted 5 open NSE weekdays (New Year's Day + US holidays) plus 2025-02-01 Saturday Budget session and 2026-01-15 holiday placeholder. Left un-imputed (null VIX feature on those 5 days)."
+
+  SENSEX_daily.csv:
+    yahoo_symbol: "^BSESN"
+    description: "BSE SENSEX Index daily OHLCV"
+    source_url: "https://query1.finance.yahoo.com/v8/finance/chart/%5EBSESN"
+    download_date: "2026-11-29"
+    interval: "1d"
+    null_ohlc_rows_dropped: 3
+    non_holiday_weekday_gaps:
+      - "2024-01-01"
+    notes: "Yahoo omitted 2024-01-01 (open BSE/NSE weekday), 2025-02-01 Saturday Budget session, and 2026-01-15 holiday placeholder."
+
+validation_rules:
+  - "Dates must be strictly ascending with no duplicates"
+  - "Open, High, Low, Close must be > 0"
+  - "Low <= min(Open, Close) <= max(Open, Close) <= High"
+  - "India VIX Close must be in [5.0, 90.0]"
+  - "Missing weekdays between first_date and last_date must match NSE official exchange holidays (enforced when strict_holidays=True)"
+  - "metadata.yaml must declare source_url and download_date for every file"

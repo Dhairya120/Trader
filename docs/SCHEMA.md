@@ -432,6 +432,95 @@ CREATE TABLE corporate_actions (
 
 **Why.** Backtests need an adjusted series. Until `candles.adjustment_basis` is `adjusted`, consumers treat prices as unverified. Empty table means "we do not have actions yet", not "there were none".
 
+## 15b. Market Outlook append-only ledger (Stage 3, PostgreSQL / TimescaleDB only)
+
+```sql
+CREATE TABLE IF NOT EXISTS outlook_forecasts (
+  id                     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  forecast_group_id      uuid NOT NULL,
+  created_at_utc         timestamptz NOT NULL DEFAULT now(),
+  instrument_id          bigint REFERENCES instruments (id),
+  exchange               text NOT NULL,
+  tradingsymbol          text NOT NULL,
+  horizon                text NOT NULL CHECK (horizon IN ('pre_market', 'intraday', 'next_session')),
+  forecast_type          text NOT NULL DEFAULT 'direction' CHECK (forecast_type IN ('direction', 'volatility')),
+  model_name             text NOT NULL,
+  model_role             text NOT NULL CHECK (model_role IN ('shadow', 'baseline', 'active')),
+  decision_time          timestamptz NOT NULL,
+  target_time            timestamptz NOT NULL,
+  model_version          text NOT NULL,
+  feature_snapshot       jsonb NOT NULL,
+  feature_hash           text NOT NULL,
+  feature_availability   jsonb NOT NULL,
+  prob_up                numeric,
+  prob_flat              numeric,
+  prob_down              numeric,
+  prob_intervals         jsonb,
+  expected_range_pct     jsonb,
+  vol_pred_abs_pct       numeric,
+  vol_pred_hl_pct        numeric,
+  news_tilt_snapshot     jsonb NOT NULL DEFAULT '{}'::jsonb,
+  gating_flags           jsonb NOT NULL DEFAULT '{}'::jsonb,
+  bias_label             text NOT NULL,
+  no_call_reason         text,
+  data_freshness         freshness_state NOT NULL,
+  is_simulated           boolean NOT NULL DEFAULT false,
+  shadow_mode            boolean NOT NULL DEFAULT true,
+  UNIQUE (forecast_group_id, model_name, forecast_type)
+);
+
+CREATE OR REPLACE FUNCTION prevent_outlook_forecast_mutation()
+RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'outlook_forecasts is append-only; % is forbidden', TG_OP;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS outlook_forecasts_immutable ON outlook_forecasts;
+CREATE TRIGGER outlook_forecasts_immutable
+  BEFORE UPDATE OR DELETE ON outlook_forecasts
+  FOR EACH ROW EXECUTE FUNCTION prevent_outlook_forecast_mutation();
+
+DROP TRIGGER IF EXISTS outlook_forecasts_no_truncate ON outlook_forecasts;
+CREATE TRIGGER outlook_forecasts_no_truncate
+  BEFORE TRUNCATE ON outlook_forecasts
+  FOR EACH STATEMENT EXECUTE FUNCTION prevent_outlook_forecast_mutation();
+
+CREATE TABLE IF NOT EXISTS outlook_outcomes (
+  forecast_id              bigint PRIMARY KEY REFERENCES outlook_forecasts (id),
+  resolved_at              timestamptz NOT NULL DEFAULT now(),
+  entry_price              numeric NOT NULL,
+  exit_price               numeric NOT NULL,
+  high_price               numeric,
+  low_price                numeric,
+  realised_return_pct      numeric NOT NULL,
+  realised_class           text NOT NULL CHECK (realised_class IN ('UP', 'FLAT', 'DOWN')),
+  realised_abs_return_pct  numeric NOT NULL,
+  realised_hl_range_pct    numeric,
+  source                   text NOT NULL,
+  is_simulated             boolean NOT NULL DEFAULT false
+);
+
+CREATE OR REPLACE FUNCTION prevent_outlook_outcomes_truncate()
+RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'outlook_outcomes cannot be truncated (% is forbidden)', TG_OP;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS outlook_outcomes_no_truncate ON outlook_outcomes;
+CREATE TRIGGER outlook_outcomes_no_truncate
+  BEFORE TRUNCATE ON outlook_outcomes
+  FOR EACH STATEMENT EXECUTE FUNCTION prevent_outlook_outcomes_truncate();
+
+-- Restricted non-owner runtime role (INSERT / SELECT only on ledger tables)
+REVOKE ALL ON outlook_forecasts, outlook_outcomes FROM PUBLIC, outlook_writer;
+GRANT SELECT, INSERT ON TABLE outlook_forecasts, outlook_outcomes TO outlook_writer;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO outlook_writer;
+```
+
+**Why.** Every direction decision logs three sibling rows under one `forecast_group_id`: the shadow direction model (`multinomial_logistic`) plus `climatology` and `smoothed_persistence` baselines, so forward resolution in `outlook_outcomes` compares like with like. Statement-level `BEFORE TRUNCATE` guards complement the row-level `BEFORE UPDATE OR DELETE` trigger (because PostgreSQL row triggers do not fire on `TRUNCATE`), and the non-owner `outlook_writer` role restricts runtime database connections to `INSERT`/`SELECT` only on the ledger tables. No `MemoryStore` fallback exists for these tables.
+
 ## 16. What is deliberately absent
 
 - No `orders` table and no broker order id.

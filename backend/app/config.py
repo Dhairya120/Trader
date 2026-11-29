@@ -26,7 +26,10 @@ class Settings(BaseSettings):
     kite_redirect_url: str = "http://127.0.0.1:5000/callback"
     kite_token_file: str = ".kite_token.json"
 
-    database_url: str = "postgresql://trader:change_me@localhost:5432/market"
+    database_url: str = "postgresql://trader@localhost:5432/market"
+    outlook_ledger_role: str = "outlook_writer"
+    outlook_app_password: str = ""
+    outlook_ledger_database_url: str = ""
     redis_url: str = "redis://localhost:6379/0"
 
     stale_index_seconds: int = 5

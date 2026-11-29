@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -33,6 +34,10 @@ from market.session import IST, evaluate_session
 from market.universe import resolve
 from news.feeds import load_news_config
 from news.ingest import enrich_news_item, fetch_news_feeds
+from outlook.ledger import LedgerRequiresPostgresError, list_forecasts
+from outlook.resolver import resolve_due_forecasts
+from outlook.scorecard import load_scorecard
+from outlook.service import evaluate_and_log_instrument, load_runtime_outlook_configs
 from paper.blotter import (
     close_paper_trade,
     compute_paper_stats,
@@ -188,8 +193,10 @@ def create_app(
     store: MemoryStore | None = None,
     provider=None,
     llm_client: LLMClient | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
+    now_fn: Callable[[], datetime] = clock or (lambda: datetime.now(IST))
     calendar = load_calendar(settings.holidays_path)
     news_config = load_news_config(settings.news_feeds_path)
     costs = load_cost_schedule(settings.costs_path)
@@ -197,6 +204,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.settings = settings
+        app.state.clock = now_fn
         app.state.calendar = calendar
         app.state.news_config = news_config
         app.state.costs = costs
@@ -215,7 +223,7 @@ def create_app(
         else:
             app.state.store = store
         sync_calendar_to_store(calendar, app.state.store)
-        app.state.store.ensure_daily_risk_state(datetime.now(IST).date())
+        app.state.store.ensure_daily_risk_state(_now(app).date())
         if provider is None:
             token, expiry = _saved_token(app.state.store, settings)
             app.state.provider = build_provider(
@@ -242,6 +250,7 @@ def create_app(
 
     app = FastAPI(title="Market terminal", lifespan=lifespan)
     app.state.settings = settings
+    app.state.clock = now_fn
     app.state.calendar = calendar
     app.state.news_config = news_config
     app.state.costs = costs
@@ -291,7 +300,7 @@ def create_app(
 
     @app.get("/api/session")
     def session():
-        snap = evaluate_session(datetime.now(IST), app.state.calendar)
+        snap = evaluate_session(_now(app), app.state.calendar)
         return {
             "state": snap.state.value,
             "label": snap.label,
@@ -307,7 +316,7 @@ def create_app(
             app.state.provider,
             app.state.settings,
             app.state.calendar,
-            live_cache=app.state.live_quotes,
+            live_cache=app.state.live_quotes, now=_now(app),
         )
         return {
             "session": {
@@ -410,7 +419,7 @@ def create_app(
         if row is None or row.instrument_token is None:
             raise HTTPException(status_code=404, detail="instrument is not in the dump")
 
-        end = _parse_ts(to_ts) or datetime.now(IST)
+        end = _parse_ts(to_ts) or _now(app)
         start = _parse_ts(from_ts) or _default_start(end, timeframe)
         cached = _load_or_build_candles(
             app.state.store,
@@ -461,7 +470,7 @@ def create_app(
             app.state.provider,
             app.state.settings,
             app.state.calendar,
-            live_cache=app.state.live_quotes,
+            live_cache=app.state.live_quotes, now=_now(app),
         )
         session_dict = {
             "state": session_snap.state.value,
@@ -554,7 +563,7 @@ def create_app(
             "loss_measure": cfg.loss_measure,
             "costs_verified_on": costs.verified_on.isoformat() if costs.verified_on else None,
             "costs_source_url": costs.source_url,
-            "costs_valid": costs.is_verified(datetime.now(IST).date()),
+            "costs_valid": costs.is_verified(_now(app).date()),
         }
 
     @app.put("/api/risk/config")
@@ -578,7 +587,7 @@ def create_app(
 
     @app.get("/api/risk/state")
     def get_risk_state():
-        today = datetime.now(IST).date()
+        today = _now(app).date()
         cfg = app.state.store.load_risk_config()
         state = app.state.store.load_daily_risk_state(today)
         lock = evaluate_lockout(
@@ -616,7 +625,7 @@ def create_app(
                 min_reward_risk=cfg.min_reward_risk,
                 style=body.style,
                 exchange=body.exchange,
-                as_of_date=datetime.now(IST).date(),
+                as_of_date=_now(app).date(),
             )
         )
         return {
@@ -646,7 +655,7 @@ def create_app(
         if row is None or row.instrument_token is None:
             raise HTTPException(status_code=404, detail="Instrument not in dump")
 
-        now = datetime.now(IST)
+        now = _now(app)
         session_snap = evaluate_session(now, app.state.calendar)
         bars = _load_or_build_candles(
             app.state.store,
@@ -755,7 +764,7 @@ def create_app(
         row = app.state.store.get(ex_clean, sym_clean)
         if row is None:
             raise HTTPException(status_code=404, detail="Instrument not in dump")
-        now = datetime.now(IST)
+        now = _now(app)
         session_snap = evaluate_session(now, app.state.calendar)
         quote = app.state.live_quotes.get((ex_clean, sym_clean)) or app.state.store.load_quotes(
             [(ex_clean, sym_clean)]
@@ -823,7 +832,7 @@ def create_app(
         )
         if exit_px is None:
             raise HTTPException(status_code=400, detail="No exit price or live quote available")
-        now = datetime.now(IST)
+        now = _now(app)
         cfg = app.state.store.load_risk_config()
         state = app.state.store.load_daily_risk_state(now.date())
         try:
@@ -874,7 +883,7 @@ def create_app(
     def create_journal(body: JournalIn):
         rec = app.state.store.add_journal_entry(
             paper_trade_id=body.paper_trade_id,
-            session_date=datetime.now(IST).date(),
+            session_date=_now(app).date(),
             instrument_id=None,
             tradingsymbol=body.tradingsymbol,
             strategy=body.strategy,
@@ -895,7 +904,7 @@ def create_app(
         row = app.state.store.get(ex_clean, sym_clean)
         if row is None or row.instrument_token is None:
             raise HTTPException(status_code=404, detail="Instrument not in dump")
-        now = datetime.now(IST)
+        now = _now(app)
         bars = _load_or_build_candles(
             app.state.store,
             app.state.provider,
@@ -937,7 +946,7 @@ def create_app(
         row = app.state.store.get(ex_clean, sym_clean)
         if row is None or row.instrument_token is None:
             raise HTTPException(status_code=404, detail="Instrument not in dump")
-        now = datetime.now(IST)
+        now = _now(app)
         bars = _load_or_build_candles(
             app.state.store,
             app.state.provider,
@@ -976,6 +985,200 @@ def create_app(
         app.state.store.save_corporate_action(action)
         return {"ok": True}
 
+    def _run_outlook_eval(
+        exchange: str,
+        tradingsymbol: str,
+        horizon: str,
+        *,
+        persist: bool,
+    ) -> dict:
+        if horizon not in {"pre_market", "intraday", "next_session"}:
+            raise HTTPException(
+                status_code=400,
+                detail="horizon must be pre_market, intraday, or next_session",
+            )
+        ex_clean = exchange.strip().upper()
+        sym_clean = tradingsymbol.strip().upper()
+        row = app.state.store.get(ex_clean, sym_clean)
+        now = _now(app)
+        session_snap = evaluate_session(now, app.state.calendar)
+        tf = "15m" if horizon == "intraday" else "1d"
+        bars: list[Bar] = []
+        if row is not None and row.instrument_token is not None:
+            bars = _load_or_build_candles(
+                app.state.store,
+                app.state.provider,
+                row.id,
+                row.instrument_token,
+                tf,
+                _default_start(now, tf),
+                now,
+            )
+
+        def _load_ref(ref_ex: str, ref_sym: str) -> list[Bar] | None:
+            r = app.state.store.get(ref_ex, ref_sym)
+            if r is None or r.instrument_token is None:
+                return None
+            return _load_or_build_candles(
+                app.state.store,
+                app.state.provider,
+                r.id,
+                r.instrument_token,
+                tf,
+                _default_start(now, tf),
+                now,
+            )
+
+        nifty_bars = _load_ref("NSE", "NIFTY 50") if sym_clean != "NIFTY 50" else None
+        bank_bars = _load_ref("NSE", "NIFTY BANK") if sym_clean != "NIFTY BANK" else None
+        latest_quote = app.state.live_quotes.get((ex_clean, sym_clean))
+        if latest_quote is None:
+            latest_quote = app.state.store.load_quotes([(ex_clean, sym_clean)]).get(
+                (ex_clean, sym_clean)
+            )
+        source = latest_quote.source if latest_quote else (bars[-1].source if bars else None)
+        quote_ts = (
+            latest_quote.exchange_timestamp
+            if latest_quote
+            else (bars[-1].open_time if bars else None)
+        )
+        freshness = (
+            classify(
+                now,
+                quote_ts,
+                session=session_snap,
+                kind="index",
+                provider_connected=app.state.provider.status().connected,
+                source=source or "unknown",
+                stale_index_seconds=app.state.settings.stale_index_seconds,
+                stale_equity_seconds=app.state.settings.stale_equity_seconds,
+                unavailable_seconds=app.state.settings.unavailable_seconds,
+            )
+            if bars or latest_quote
+            else "UNAVAILABLE"
+        )
+        vix_q = app.state.live_quotes.get(("NSE", "INDIA VIX"))
+        vix_val = float(vix_q.last_price) if vix_q and vix_q.last_price is not None else None
+        outlook_cfg, events_cal = load_runtime_outlook_configs()
+        return evaluate_and_log_instrument(
+            store=app.state.store,
+            exchange=ex_clean,
+            tradingsymbol=sym_clean,
+            horizon=horizon,
+            now=now,
+            bars=bars,
+            nifty_bars=nifty_bars,
+            bank_bars=bank_bars,
+            data_freshness=freshness,
+            outlook_config=outlook_cfg,
+            events_calendar=events_cal,
+            session_calendar=app.state.calendar,
+            quote_india_vix=vix_val,
+            persist=persist,
+        )
+
+    @app.get("/api/outlook/latest")
+    def get_outlook_latest(
+        exchange: str = "NSE",
+        tradingsymbol: str = "NIFTY 50",
+        horizon: str = "next_session",
+    ):
+        """Main UI endpoint: context-only while NO_PROVEN_EDGE (no probabilities returned)."""
+        res = _run_outlook_eval(exchange, tradingsymbol, horizon, persist=False)
+        return res["context"]
+
+    @app.post("/api/outlook/refresh")
+    def refresh_outlook(
+        exchange: str = "NSE",
+        tradingsymbol: str = "NIFTY 50",
+        horizon: str = "next_session",
+    ):
+        """Run shadow model + baselines and log to Postgres append-only ledger (no MemoryStore)."""
+        res = _run_outlook_eval(exchange, tradingsymbol, horizon, persist=True)
+        return res["context"]
+
+    @app.get("/api/outlook/diagnostics")
+    def get_outlook_diagnostics(
+        exchange: str = "NSE",
+        tradingsymbol: str = "NIFTY 50",
+        horizon: str = "next_session",
+        limit: int = 30,
+    ):
+        """Diagnostics view ONLY: returns shadow probabilities, baselines, and Postgres ledger."""
+        res = _run_outlook_eval(exchange, tradingsymbol, horizon, persist=False)
+        diag = res["diagnostics"]
+        recent_rows: list[dict] = []
+        try:
+            records = list_forecasts(
+                app.state.store,
+                exchange=exchange,
+                tradingsymbol=tradingsymbol,
+                horizon=horizon,
+                limit=limit,
+            )
+            recent_rows = [
+                {
+                    "id": rec.id,
+                    "forecast_group_id": rec.forecast_group_id,
+                    "created_at_utc": rec.created_at_utc.isoformat(),
+                    "forecast_type": rec.forecast_type,
+                    "model_name": rec.model_name,
+                    "model_role": rec.model_role,
+                    "prob_up": rec.prob_up,
+                    "prob_flat": rec.prob_flat,
+                    "prob_down": rec.prob_down,
+                    "vol_pred_abs_pct": rec.vol_pred_abs_pct,
+                    "vol_pred_hl_pct": rec.vol_pred_hl_pct,
+                    "bias_label": rec.bias_label,
+                    "no_call_reason": rec.no_call_reason,
+                    "is_simulated": rec.is_simulated,
+                }
+                for rec in records
+            ]
+        except LedgerRequiresPostgresError:
+            recent_rows = []
+        diag["recent_ledger_rows"] = recent_rows
+        return diag
+
+    @app.get("/api/outlook/scorecard")
+    def get_outlook_scorecard(
+        exchange: str | None = None,
+        tradingsymbol: str | None = None,
+        horizon: str | None = None,
+        include_simulated: bool = False,
+    ):
+        outlook_cfg, _ = load_runtime_outlook_configs()
+        try:
+            sc = load_scorecard(
+                app.state.store,
+                exchange=exchange,
+                tradingsymbol=tradingsymbol,
+                horizon=horizon,
+                min_edge_n=outlook_cfg.scorecard.min_edge_n,
+                bootstrap_resamples=outlook_cfg.scorecard.edge_bootstrap_resamples,
+                include_simulated=include_simulated,
+            )
+            return {"status": "POSTGRES_ACTIVE", "scorecard": asdict(sc)}
+        except LedgerRequiresPostgresError as exc:
+            return {
+                "status": "UNAVAILABLE_REQUIRES_POSTGRES",
+                "reason": str(exc),
+                "scorecard": None,
+            }
+
+    @app.post("/api/outlook/resolve")
+    def resolve_outlook_now():
+        outlook_cfg, _ = load_runtime_outlook_configs()
+        try:
+            summary = resolve_due_forecasts(
+                app.state.store,
+                now=_now(app),
+                flat_atr_multiple=outlook_cfg.flat_atr_multiple,
+            )
+            return {"status": "POSTGRES_ACTIVE", **summary}
+        except LedgerRequiresPostgresError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
     @app.get("/auth/kite/login")
     def kite_login():
         current = app.state.provider
@@ -994,7 +1197,7 @@ def create_app(
             raise HTTPException(status_code=400, detail="Kite login was not completed")
         token, user_id, expiry = current.exchange(request_token)
         blob = encrypt_token(app.state.settings.app_secret, token)
-        now = datetime.now(IST)
+        now = _now(app)
         app.state.store.save_session("kite", user_id, blob, now, expiry)
         log.info("Kite session stored for user %s until %s", user_id, expiry.isoformat())
         _bootstrap(app.state.store, current)
@@ -1012,7 +1215,7 @@ def create_app(
                 app.state.provider,
                 app.state.settings,
                 app.state.calendar,
-                live_cache=app.state.live_quotes,
+                live_cache=app.state.live_quotes, now=_now(app),
             )
             await socket.send_json(
                 {
@@ -1064,7 +1267,7 @@ def _compute_analysis_payload(
     app: FastAPI, exchange: str, tradingsymbol: str, timeframe: str
 ) -> dict:
     row = app.state.store.get(exchange, tradingsymbol)
-    now = datetime.now(IST)
+    now = _now(app)
     session_snap = evaluate_session(now, app.state.calendar)
     bars: list[Bar] = []
     if row is not None and row.instrument_token is not None:
@@ -1160,7 +1363,7 @@ def _build_ai_facts(app: FastAPI, exchange: str, tradingsymbol: str, timeframe: 
         app.state.provider,
         app.state.settings,
         app.state.calendar,
-        live_cache=app.state.live_quotes,
+        live_cache=app.state.live_quotes, now=_now(app),
     )
     session_dict = {
         "state": session_snap.state.value,
@@ -1173,7 +1376,7 @@ def _build_ai_facts(app: FastAPI, exchange: str, tradingsymbol: str, timeframe: 
     breadth = compute_breadth_and_movers(watch)
     analysis = _compute_analysis_payload(app, exchange, tradingsymbol, timeframe)
     news_rows = _enriched_news(app, limit=12)
-    today = datetime.now(IST).date()
+    today = _now(app).date()
     cfg = app.state.store.load_risk_config()
     rstate = app.state.store.load_daily_risk_state(today)
     return build_facts_document(
@@ -1260,6 +1463,12 @@ def _records_to_bars(raw) -> list[Bar]:
     ]
 
 
+def _now(app: FastAPI) -> datetime:
+    fn = getattr(app.state, "clock", None)
+    val = fn() if fn is not None else datetime.now(IST)
+    return val.astimezone(IST)
+
+
 def _parse_ts(text: str | None) -> datetime | None:
     if not text:
         return None
@@ -1295,7 +1504,7 @@ def _start_provider_stream(app: FastAPI) -> None:
 
 
 def _handle_stream_quotes(app: FastAPI, quotes: list[QuoteRecord]) -> None:
-    now = datetime.now(IST)
+    now = _now(app)
     session = evaluate_session(now, app.state.calendar)
     settings: Settings = app.state.settings
     store: MemoryStore = app.state.store
@@ -1346,7 +1555,7 @@ def _handle_stream_quotes(app: FastAPI, quotes: list[QuoteRecord]) -> None:
             app.state.provider,
             settings,
             app.state.calendar,
-            live_cache=app.state.live_quotes,
+            live_cache=app.state.live_quotes, now=_now(app),
         )
         _cache_redis(app, cards + watch)
         asyncio.run_coroutine_threadsafe(
@@ -1431,7 +1640,7 @@ async def _poll(app: FastAPI) -> None:
                 app.state.provider,
                 app.state.settings,
                 app.state.calendar,
-                live_cache=app.state.live_quotes,
+                live_cache=app.state.live_quotes, now=_now(app),
             )
             _cache_redis(app, cards + watch)
             await app.state.hub.publish(

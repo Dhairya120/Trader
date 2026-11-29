@@ -83,14 +83,15 @@ Every feature builder takes an explicit `as_of: datetime` (UTC/IST-aware) and sl
    - Computes deterministic flags: `minutes_to_next_high_event`, `event_in_horizon_window`, and `has_unknown_major_event`.
 
 ### B. Quant Baseline Model & Walk-Forward Validation (`backend/outlook/model.py`, `backend/outlook/validation.py`)
-- **Pure-Python Interpretability First:** L2-regularized multinomial logistic regression (`UP`, `FLAT`, `DOWN`) trained with standardized features and L2 penalty (`C` / `lambda` in config) via deterministic Newton-CG / L-BFGS / batch gradient descent using standard Python `math` (zero mandatory heavy binary dependencies; clean unit determinism).
-- **Calibration:** Out-of-fold temperature scaling (`T` fitted via NLL minimization on validation folds) so predicted class probabilities + Wilson/bootstrap interval estimates reflect empirical frequencies.
+- **Interpretable First (`scikit-learn` + `numpy`):** L2-regularized multinomial logistic regression (`sklearn.linear_model.LogisticRegression` inside a `Pipeline` with `SimpleImputer(strategy="mean")` and `StandardScaler`, penalty `C = 1 / l2_reg`). All preprocessing fits strictly inside each training fold.
+- **Calibration:** Out-of-fold temperature scaling (`T` fitted via NLL minimization on the chronological trailing 20% validation slice inside each training fold) so predicted class probabilities + Wilson interval estimates reflect empirical frequencies.
 - **Walk-Forward with Strict Purge/Embargo:**
   - Expanding training window starting after minimum warmup bars; step forward fold-by-fold.
   - Drop/purge any training sample whose target resolution window `[t_decision, t_target]` overlaps the evaluation fold start, plus explicit embargo buffer equal to the horizon length (`purge = embargo = horizon`). No random shuffling or K-fold leakage.
 - **Baselines & Metrics Reported:**
-  - Baselines: `climatology` (expanding training class frequencies) and `persistence` (yesterday's / prior window's class probability distribution).
-  - Primary metrics: **Multi-class Log Loss**, **Multi-class Brier Score**, and **10-bin Reliability / Calibration Table** (expected vs observed frequency + ECE). Accuracy is secondary.
+  - `climatology`: exact empirical class frequencies $\pi_{\text{train}}$ computed strictly from that fold's training labels (floored at $10^{-6}$).
+  - `persistence` (**smoothed probability baseline**): at decision time $t$, take the most recent realized outcome $y_{\text{last}}(t)$ whose target window closed strictly at or before $t$, and output $p_{\text{pers}}(k \mid t) = (1 - \alpha)\,\mathbf{1}[k = y_{\text{last}}(t)] + \alpha\,\pi_{\text{train}}(k)$ with configurable smoothing weight $\alpha = \text{persistence\_smoothing\_alpha} = 0.35$ (falling back to $\pi_{\text{train}}$ before the first resolved outcome). Shrinking $35\%$ toward training climatology prevents infinite log-loss penalties on repeated reversals while testing whether simple momentum persists.
+  - Primary metrics: **Multi-class Log Loss**, **Multi-class Brier Score**, **paired bootstrap 95% CI on `(model_log_loss - climatology_log_loss)`**, and **10-bin Reliability / Calibration Table**. Accuracy is secondary.
 - **Insufficient History Safety:** If available historical bars for `(instrument, horizon)` are below minimum sample threshold (`min_train_bars`, e.g., too short on intraday free plans), that horizon is **disabled** (`status = DISABLED_INSUFFICIENT_HISTORY`) with exact counts shown.
 
 ### C. News Layer & Forward Test (`backend/outlook/news_layer.py`, `backend/outlook/paired_test.py`)
@@ -163,7 +164,16 @@ Evaluates deterministic gates in order and returns `NO_CALL` with explicit reaso
 
 ---
 
-## 5. Verification Plan
+## 5. Research Data Notice, Shadow Mode Policy & Volatility Branch (Gate 2 / Stage 2b / Stage 3)
+
+- **Gate 2 Verdict (`NO_PROVEN_EDGE`):** Daily walk-forward on 5-year offline data showed `multinomial_logistic` failed to beat historical `climatology` across `NIFTY 50`, `NIFTY BANK`, and `SENSEX`. Per policy, the model is **not** tuned to beat climatology.
+- **Stage 2b (`backend/outlook/volatility.py`):** Expanding-window Ridge log-volatility walk-forward forecasting next-day `abs_ret` and `hl_range` vs `india_vix_implied`, `trailing_atr`, and `ewma` (evaluated with MAE, QLIKE, and paired bootstrap 95% CIs).
+- **UI & Shadow Mode Rules while `NO_PROVEN_EDGE`:**
+  - Main UI displays direction strictly as **"context only"** (`structure`, `events`, `news tilt`, gating `NO_CALL` reasons) with **no directional probabilities shown**.
+  - `multinomial_logistic` runs in **shadow mode**, logging paired forecasts alongside `climatology` and `smoothed_persistence` baselines under one `forecast_group_id` to real PostgreSQL (`outlook_forecasts` / `outlook_outcomes`; **no `MemoryStore`**), surfaced only in a hidden Diagnostics view.
+- **Unofficial Research CSVs:** `data/research/*.csv` are Yahoo Finance v8 archives marked **research-only and unofficial** (see `data/research/metadata.yaml` and `docs/DATA_SETUP.md`). Before any live/paper-gated use, all backtests, walk-forwards (`1d` and `15m`), calendar checks, and ledger resolution must be re-run exclusively on authenticated Kite Connect or official NSE exchange candles.
+
+## 6. Verification Plan
 
 1. Unit & integration tests in `backend/tests/test_outlook.py` covering:
    - Point-in-time isolation (mutating data after `as_of` never changes features at `as_of`).

@@ -1,0 +1,278 @@
+"""Live PostgreSQL / TimescaleDB verification for Stage 3 append-only Market Outlook ledger.
+
+Run after starting TimescaleDB (`docker compose up -d` with `.env` non-default credentials):
+    backend\\.venv\\Scripts\\python.exe scripts\\verify_outlook_postgres.py
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import sys
+from datetime import datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from urllib.parse import urlparse, urlunparse
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from app.config import Settings
+from app.schema import ensure_outlook_restricted_role, migrate
+from app.store import PostgresStore
+from ingest.candles import Bar
+from market.session import IST
+from outlook.ledger import (
+    ForecastCreate,
+    append_forecast_bundle,
+    list_resolved_pairs,
+    new_forecast_group_id,
+)
+from outlook.resolver import resolve_due_forecasts
+from outlook.scorecard import load_scorecard
+from providers.base import InstrumentRecord
+
+
+def _role_dsn(admin_dsn: str, role_name: str, role_pw: str) -> str:
+    parsed = urlparse(admin_dsn)
+    netloc = f"{role_name}:{role_pw}@{parsed.hostname or 'localhost'}"
+    if parsed.port:
+        netloc += f":{parsed.port}"
+    return urlunparse((parsed.scheme, netloc, parsed.path, "", "", ""))
+
+
+def main() -> int:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    settings = Settings()
+    if "change_me" in settings.database_url:
+        print("FAILED [config]: Refusing default change_me password in DATABASE_URL")
+        return 1
+
+    try:
+        admin_conn = psycopg.connect(
+            settings.database_url,
+            autocommit=True,
+            connect_timeout=3,
+            row_factory=dict_row,
+        )
+    except psycopg.Error as exc:
+        print(f"NOT VERIFIED [connect]: Cannot reach Postgres on localhost:5432 ({type(exc).__name__})")
+        return 2
+
+    checks: list[tuple[str, str, str]] = []
+    role_name = settings.outlook_ledger_role
+    role_pw = (
+        settings.outlook_app_password
+        or os.getenv("OUTLOOK_APP_PASSWORD")
+        or secrets.token_urlsafe(24)
+    )
+
+    try:
+        migrate(admin_conn)
+        ensure_outlook_restricted_role(admin_conn, role_name=role_name, role_password=role_pw)
+        checks.append(("1_schema_and_triggers", "VERIFIED", "migrate() & triggers applied"))
+    except psycopg.Error as exc:
+        checks.append(("1_schema_and_triggers", "FAILED", str(exc)))
+
+    app_dsn = settings.outlook_ledger_database_url or _role_dsn(
+        settings.database_url, role_name, role_pw
+    )
+    app_conn = None
+    try:
+        app_conn = psycopg.connect(
+            app_dsn, autocommit=True, connect_timeout=3, row_factory=dict_row
+        )
+        priv_rows = app_conn.execute(
+            """
+            SELECT table_name, privilege_type
+            FROM information_schema.role_table_grants
+            WHERE grantee = %s AND table_name IN ('outlook_forecasts', 'outlook_outcomes')
+            ORDER BY table_name, privilege_type
+            """,
+            (role_name,),
+        ).fetchall()
+        grants = {(r["table_name"], r["privilege_type"]) for r in priv_rows}
+        allowed = {
+            ("outlook_forecasts", "INSERT"),
+            ("outlook_forecasts", "SELECT"),
+            ("outlook_outcomes", "INSERT"),
+            ("outlook_outcomes", "SELECT"),
+        }
+        if grants == allowed:
+            checks.append(("2_restricted_role_privileges", "VERIFIED", f"{role_name} has INSERT/SELECT only"))
+        else:
+            checks.append(("2_restricted_role_privileges", "FAILED", f"Unexpected grants: {sorted(grants)}"))
+    except psycopg.Error as exc:
+        checks.append(("2_restricted_role_privileges", "FAILED", str(exc)))
+
+    if app_conn is not None:
+        admin_store = PostgresStore(admin_conn)
+        app_store = PostgresStore(app_conn)
+        now = datetime(2026, 11, 27, 15, 35, tzinfo=IST)
+        target = datetime(2026, 11, 30, 15, 30, tzinfo=IST)
+        admin_store.upsert_instruments(
+            [
+                InstrumentRecord(
+                    exchange="NSE",
+                    tradingsymbol="NIFTY 50",
+                    name="NIFTY 50",
+                    instrument_token=256265,
+                    exchange_token=None,
+                    instrument_type="INDEX",
+                    segment="INDICES",
+                    tick_size=Decimal("0.05"),
+                    lot_size=1,
+                )
+            ]
+        )
+        inst = admin_store.get("NSE", "NIFTY 50")
+        assert inst is not None
+
+        gid = new_forecast_group_id()
+        entries = [
+            ForecastCreate(
+                forecast_group_id=gid,
+                instrument_id=inst.id,
+                exchange="NSE",
+                tradingsymbol="NIFTY 50",
+                horizon="next_session",
+                forecast_type="direction",
+                model_name="multinomial_logistic",
+                model_role="shadow",
+                decision_time=now,
+                target_time=target,
+                model_version="pg-smoke-v1",
+                feature_snapshot={"trend_num": 1.0},
+                feature_hash="pgsmoke",
+                feature_availability={"available": ["trend_num"], "unavailable": []},
+                prob_up=0.45,
+                prob_flat=0.30,
+                prob_down=0.25,
+                bias_label="CONTEXT_ONLY",
+                data_freshness="LIVE",
+                is_simulated=False,
+                shadow_mode=True,
+            ),
+            ForecastCreate(
+                forecast_group_id=gid,
+                instrument_id=inst.id,
+                exchange="NSE",
+                tradingsymbol="NIFTY 50",
+                horizon="next_session",
+                forecast_type="direction",
+                model_name="climatology",
+                model_role="baseline",
+                decision_time=now,
+                target_time=target,
+                model_version="clim-v1",
+                feature_snapshot={"train_n": 100},
+                feature_hash="pgsmoke",
+                feature_availability={},
+                prob_up=0.35,
+                prob_flat=0.35,
+                prob_down=0.30,
+                bias_label="UP",
+                data_freshness="LIVE",
+                is_simulated=False,
+                shadow_mode=True,
+            ),
+            ForecastCreate(
+                forecast_group_id=gid,
+                instrument_id=inst.id,
+                exchange="NSE",
+                tradingsymbol="NIFTY 50",
+                horizon="next_session",
+                forecast_type="direction",
+                model_name="smoothed_persistence",
+                model_role="baseline",
+                decision_time=now,
+                target_time=target,
+                model_version="persist-alpha-0.35",
+                feature_snapshot={"train_n": 100},
+                feature_hash="pgsmoke",
+                feature_availability={},
+                prob_up=0.70,
+                prob_flat=0.15,
+                prob_down=0.15,
+                bias_label="UP",
+                data_freshness="LIVE",
+                is_simulated=False,
+                shadow_mode=True,
+            ),
+        ]
+        try:
+            ids = append_forecast_bundle(app_store, entries)
+            checks.append(("3_restricted_role_insert", "VERIFIED", f"Inserted {len(ids)} sibling rows as {role_name}"))
+        except psycopg.Error as exc:
+            ids = []
+            checks.append(("3_restricted_role_insert", "FAILED", str(exc)))
+
+        row_id = ids[0] if ids else 1
+        for check_key, conn_obj, sql in (
+            ("4_app_update_blocked", app_conn, f"UPDATE outlook_forecasts SET bias_label = 'UP' WHERE id = {row_id}"),
+            ("5_app_delete_blocked", app_conn, f"DELETE FROM outlook_forecasts WHERE id = {row_id}"),
+            ("6_app_truncate_blocked", app_conn, "TRUNCATE TABLE outlook_forecasts"),
+            ("7_owner_truncate_blocked", admin_conn, "TRUNCATE TABLE outlook_forecasts"),
+        ):
+            try:
+                conn_obj.execute(sql)
+                checks.append((check_key, "FAILED", f"Succeeded unexpectedly: {sql}"))
+            except psycopg.Error as exc:
+                checks.append((check_key, "VERIFIED", f"Blocked with {type(exc).__name__}"))
+
+        try:
+            admin_store.save_candles(
+                inst.id,
+                "1d",
+                [
+                    Bar(
+                        now.replace(hour=9, minute=15),
+                        Decimal(25000),
+                        Decimal(25100),
+                        Decimal(24950),
+                        Decimal(25050),
+                        Decimal(1000),
+                        False,
+                        source="kite",
+                    ),
+                    Bar(
+                        target.replace(hour=9, minute=15),
+                        Decimal(25060),
+                        Decimal(25220),
+                        Decimal(25010),
+                        Decimal(25200),
+                        Decimal(1100),
+                        False,
+                        source="kite",
+                    ),
+                ],
+            )
+            resolved = resolve_due_forecasts(app_store, now=target + timedelta(minutes=5))
+            pairs, _ = list_resolved_pairs(
+                app_store, exchange="NSE", tradingsymbol="NIFTY 50", horizon="next_session"
+            )
+            sc = load_scorecard(
+                app_store, exchange="NSE", tradingsymbol="NIFTY 50", horizon="next_session"
+            )
+            checks.append(
+                (
+                    "8_resolver_and_scorecard",
+                    "VERIFIED",
+                    f"resolved={resolved}, pairs={len(pairs)}, scorecard_n={sc.resolved_n}",
+                )
+            )
+        except (psycopg.Error, AssertionError) as exc:
+            checks.append(("8_resolver_and_scorecard", "FAILED", str(exc)))
+        app_conn.close()
+
+    admin_conn.close()
+    any_failed = any(status != "VERIFIED" for _, status, _ in checks)
+    for key, status, detail in checks:
+        print(f"{status} [{key}]: {detail}")
+    return 1 if any_failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
