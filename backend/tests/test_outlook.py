@@ -1415,11 +1415,30 @@ def test_open_store_connects_as_restricted_role_not_owner(monkeypatch, tmp_path)
             return self._rows
 
     class _FakePsycopgConn:
-        def __init__(self, role_name: str) -> None:
+        def __init__(
+            self,
+            role_name: str,
+            *,
+            is_super: bool = False,
+            forbidden_grants: list[dict] | None = None,
+        ) -> None:
             self.role_name = role_name
+            self.is_super = is_super
+            self.forbidden_grants = forbidden_grants or []
             self.closed = False
 
         def execute(self, sql, params=()):
+            if "pg_roles" in sql and "current_user" in sql:
+                return _Res(
+                    row={
+                        "role_name": self.role_name,
+                        "is_super": self.is_super,
+                        "can_createdb": False,
+                        "can_createrole": False,
+                    }
+                )
+            if "role_table_grants" in sql:
+                return _Res(rows=self.forbidden_grants)
             if "current_user" in sql:
                 return _Res(row={"role_name": self.role_name})
             if "FROM watchlists" in sql:
@@ -1434,7 +1453,12 @@ def test_open_store_connects_as_restricted_role_not_owner(monkeypatch, tmp_path)
         def close(self) -> None:
             self.closed = True
 
-    def _build_fake_psycopg(*, ledger_returns_role: str) -> types.ModuleType:
+    def _build_fake_psycopg(
+        *,
+        ledger_returns_role: str,
+        is_super: bool = False,
+        forbidden_grants: list[dict] | None = None,
+    ) -> types.ModuleType:
         mod = types.ModuleType("psycopg")
         rows_mod = types.ModuleType("psycopg.rows")
         rows_mod.dict_row = object()
@@ -1443,7 +1467,11 @@ def test_open_store_connects_as_restricted_role_not_owner(monkeypatch, tmp_path)
 
         def _connect(dsn, **kwargs):
             if "outlook_writer" in dsn:
-                return _FakePsycopgConn(ledger_returns_role)
+                return _FakePsycopgConn(
+                    ledger_returns_role,
+                    is_super=is_super,
+                    forbidden_grants=forbidden_grants,
+                )
             return _FakePsycopgConn("trader")
 
         mod.connect = _connect
@@ -1494,6 +1522,45 @@ def test_open_store_connects_as_restricted_role_not_owner(monkeypatch, tmp_path)
         assert False, "Startup must fail if OUTLOOK_LEDGER_DATABASE_URL connects as table owner"
     except RuntimeError as exc:
         assert "expected restricted role" in str(exc)
+
+    # If restricted role has SUPERUSER or UPDATE privilege, startup MUST fail loudly
+    fake_priv = _build_fake_psycopg(ledger_returns_role="outlook_writer", is_super=True)
+    monkeypatch.setitem(sys.modules, "psycopg", fake_priv)
+    monkeypatch.setitem(sys.modules, "psycopg.rows", fake_priv.rows)
+    try:
+        _open_store(base_settings)
+        assert False, "Startup must reject privileged outlook_writer"
+    except RuntimeError as exc:
+        assert "owner credentials are for migrations only" in str(exc)
+
+    fake_grant = _build_fake_psycopg(
+        ledger_returns_role="outlook_writer",
+        forbidden_grants=[{"table_name": "outlook_forecasts", "privilege_type": "UPDATE"}],
+    )
+    monkeypatch.setitem(sys.modules, "psycopg", fake_grant)
+    monkeypatch.setitem(sys.modules, "psycopg.rows", fake_grant.rows)
+    try:
+        _open_store(base_settings)
+        assert False, "Startup must reject outlook_writer holding UPDATE privilege"
+    except RuntimeError as exc:
+        assert "forbidden_grants=1" in str(exc)
+
+    # Verify throwaway verify DB helper targets market_verify (never market)
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "verify_outlook_postgres", ROOT / "scripts" / "verify_outlook_postgres.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ctrl_dsn, ver_owner, ver_ledger = mod.throwaway_verify_dsns(
+        "postgresql://trader:pw1@localhost:5432/market",
+        "postgresql://outlook_writer:pw2@localhost:5432/market",
+    )
+    assert ctrl_dsn.endswith("/postgres")
+    assert ver_owner.endswith("/market_verify")
+    assert ver_ledger.endswith("/market_verify")
 
 
 def test_resolver_handles_utc_returned_midnight_ist_daily_bars():

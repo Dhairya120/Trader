@@ -218,7 +218,7 @@ def main() -> int:
             trader_exists = cur.fetchone() is not None
             if not trader_exists:
                 cur.execute(
-                    sql.SQL("CREATE ROLE {} WITH LOGIN CREATEROLE PASSWORD {}").format(
+                    sql.SQL("CREATE ROLE {} WITH LOGIN CREATEDB CREATEROLE PASSWORD {}").format(
                         sql.Identifier("trader"),
                         sql.Literal(owner_pw),
                     )
@@ -227,7 +227,9 @@ def main() -> int:
             else:
                 if args.rotate:
                     cur.execute(
-                        sql.SQL("ALTER ROLE {} WITH LOGIN CREATEROLE PASSWORD {}").format(
+                        sql.SQL(
+                            "ALTER ROLE {} WITH LOGIN CREATEDB CREATEROLE PASSWORD {}"
+                        ).format(
                             sql.Identifier("trader"),
                             sql.Literal(owner_pw),
                         )
@@ -235,7 +237,7 @@ def main() -> int:
                     print("role trader: reused (password rotated)")
                 else:
                     cur.execute(
-                        sql.SQL("ALTER ROLE {} WITH LOGIN CREATEROLE").format(
+                        sql.SQL("ALTER ROLE {} WITH LOGIN CREATEDB CREATEROLE").format(
                             sql.Identifier("trader")
                         )
                     )

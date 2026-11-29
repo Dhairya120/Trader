@@ -530,3 +530,39 @@ def _policies(conn) -> None:
     )
     for statement in statements:
         conn.execute(statement)
+
+
+def run_cli_migrations() -> int:
+    """Apply schema migrations and restricted outlook_writer role using owner DATABASE_URL."""
+    from urllib.parse import unquote, urlparse
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from app.config import Settings
+
+    settings = Settings()
+    parsed_ledger = urlparse(settings.outlook_ledger_database_url.strip())
+    role_pw = settings.outlook_app_password or (
+        unquote(parsed_ledger.password) if parsed_ledger.password else ""
+    )
+    with psycopg.connect(
+        settings.database_url,
+        autocommit=True,
+        connect_timeout=5,
+        row_factory=dict_row,
+    ) as conn:
+        has_ts = migrate(conn)
+        if role_pw and role_pw != "change_me":
+            ensure_outlook_restricted_role(
+                conn,
+                role_name=settings.outlook_ledger_role,
+                role_password=role_pw,
+            )
+    role = settings.outlook_ledger_role
+    print(f"Migrations complete (timescaledb={has_ts}, restricted_role={role})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_cli_migrations())

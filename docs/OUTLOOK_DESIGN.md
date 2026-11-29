@@ -177,6 +177,7 @@ Evaluates deterministic gates in order and returns `NO_CALL` with explicit reaso
 - **UI & Shadow Mode Rules while `NO_PROVEN_EDGE`:**
   - Main UI displays direction strictly as **"context only"** (`structure`, `events`, `news tilt`, gating `NO_CALL` reasons) with **no directional probabilities shown**.
   - `multinomial_logistic` runs in **shadow mode**, logging paired forecasts alongside `climatology` and `smoothed_persistence` baselines under one `forecast_group_id` to real PostgreSQL (`outlook_forecasts` / `outlook_outcomes`; **no `MemoryStore`**), surfaced only in a hidden Diagnostics view.
+  - **Runtime vs Migration Role Boundary:** App runtime Outlook ledger access (`append_forecast_bundle`, `append_outcome`, scorecard reads) uses **only** the restricted non-owner `outlook_writer` role (`OUTLOOK_LEDGER_DATABASE_URL`, enforced at startup without `SUPERUSER`/`CREATEDB`/`CREATEROLE` or mutation privileges). Owner credentials (`DATABASE_URL` / `postgres`) are strictly for schema migrations (`python -m app.schema`) and isolated throwaway verification (`scripts/verify_outlook_postgres.py` -> `market_verify`).
 - **Unofficial Research CSVs:** `data/research/*.csv` are Yahoo Finance v8 archives marked **research-only and unofficial** (see `data/research/metadata.yaml` and `docs/DATA_SETUP.md`). Before any live/paper-gated use, all backtests, walk-forwards (`1d` and `15m`), calendar checks, and ledger resolution must be re-run exclusively on authenticated Kite Connect or official NSE exchange candles.
 
 ## 6. Verification Plan

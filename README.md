@@ -30,13 +30,21 @@ Fill in `.env`:
 - `KITE_API_KEY` and `KITE_API_SECRET`: from `developers.kite.trade` (redirect URL `http://127.0.0.1:5000/callback`)
 - Leave `DATA_PROVIDER=kite` (or set `DATA_PROVIDER=simulated` with `APP_ENV=development` for labelled UI walk testing without exchange credentials)
 
-### 2. Data stores (Docker Compose)
+### 2. Data stores (Docker Compose or Local PostgreSQL 16)
 
 Start TimescaleDB (PostgreSQL 16) and Redis 7 bound to `127.0.0.1`:
 
 ```powershell
 docker compose up -d
 ```
+
+For local PostgreSQL 16 without Docker, bootstrap roles/database with `backend\.venv\Scripts\python.exe scripts\setup_local_postgres.py`, then apply schema migrations as the owner role:
+
+```powershell
+backend\.venv\Scripts\python.exe -m app.schema
+```
+
+> **Role separation:** The Market Outlook ledger runtime connects using **only** `OUTLOOK_LEDGER_DATABASE_URL` (`outlook_writer`, `INSERT`/`SELECT` only, zero DDL/mutation privileges). Table-owner credentials (`DATABASE_URL` / `postgres`) are strictly for schema migrations (`python -m app.schema`) and throwaway DB verification (`scripts/verify_outlook_postgres.py`), never for runtime ledger mutations.
 
 ### 3. Backend (API + Worker)
 

@@ -519,7 +519,7 @@ GRANT SELECT, INSERT ON TABLE outlook_forecasts, outlook_outcomes TO outlook_wri
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO outlook_writer;
 ```
 
-**Why.** Every direction decision logs three sibling rows under one `forecast_group_id`: the shadow direction model (`multinomial_logistic`) plus `climatology` and `smoothed_persistence` baselines, so forward resolution in `outlook_outcomes` compares like with like. Statement-level `BEFORE TRUNCATE` guards complement the row-level `BEFORE UPDATE OR DELETE` trigger (because PostgreSQL row triggers do not fire on `TRUNCATE`), and the non-owner `outlook_writer` role restricts runtime database connections to `INSERT`/`SELECT` only on the ledger tables. No `MemoryStore` fallback exists for these tables.
+**Why.** Every direction decision logs three sibling rows under one `forecast_group_id`: the shadow direction model (`multinomial_logistic`) plus `climatology` and `smoothed_persistence` baselines, so forward resolution in `outlook_outcomes` compares like with like. Statement-level `BEFORE TRUNCATE` guards complement the row-level `BEFORE UPDATE OR DELETE` trigger (because PostgreSQL row triggers do not fire on `TRUNCATE`), and the non-owner `outlook_writer` role restricts runtime database connections to `INSERT`/`SELECT` only on the ledger tables (`NO MemoryStore` fallback). **Runtime vs Migration Rule:** The Market Outlook ledger runtime uses **only** `outlook_writer` (`OUTLOOK_LEDGER_DATABASE_URL`, enforced at startup without `SUPERUSER`/`CREATEDB`/`CREATEROLE` or `UPDATE`/`DELETE`/`TRUNCATE` privileges), whereas table-owner credentials (`DATABASE_URL` / `trader`) are for schema migrations (`python -m app.schema`) and isolated verification only.
 
 ## 16. What is deliberately absent
 

@@ -1629,12 +1629,14 @@ def _handle_stream_quotes(app: FastAPI, quotes: list[QuoteRecord]) -> None:
 
 
 def validate_ledger_database_settings(settings: Settings) -> tuple[str, str | None]:
-    """Fail fast with a clear message if OUTLOOK_LEDGER_DATABASE_URL is missing or unsafe."""
+    """Enforce restricted outlook_writer ledger URL at startup (owner URL is migrations-only)."""
     dsn = settings.outlook_ledger_database_url.strip()
     if not dsn:
         raise RuntimeError(
             "Startup configuration error: OUTLOOK_LEDGER_DATABASE_URL is missing. "
-            "Set OUTLOOK_LEDGER_DATABASE_URL in .env using format "
+            "App runtime ledger uses only restricted role 'outlook_writer' "
+            "(owner credentials in DATABASE_URL are for migrations only). "
+            "Set OUTLOOK_LEDGER_DATABASE_URL using format "
             "'postgresql://<restricted_role>:<role_password>@<host>:<port>/<dbname>'."
         )
     parsed = urlparse(dsn)
@@ -1643,11 +1645,18 @@ def validate_ledger_database_settings(settings: Settings) -> tuple[str, str | No
             "Startup configuration error: OUTLOOK_LEDGER_DATABASE_URL must use format "
             "'postgresql://<restricted_role>:<role_password>@<host>:<port>/<dbname>'."
         )
+    if parsed.username != settings.outlook_ledger_role:
+        raise RuntimeError(
+            f"Startup security error: OUTLOOK_LEDGER_DATABASE_URL user "
+            f"{parsed.username!r} must match restricted role {settings.outlook_ledger_role!r}; "
+            "app ledger runtime uses only outlook_writer (owner credentials are migrations-only)."
+        )
     owner_parsed = urlparse(settings.database_url.strip())
     if owner_parsed.username and parsed.username == owner_parsed.username:
         raise RuntimeError(
             f"Startup configuration error: OUTLOOK_LEDGER_DATABASE_URL user "
-            f"{parsed.username!r} must not match DATABASE_URL owner {owner_parsed.username!r}."
+            f"{parsed.username!r} must not match DATABASE_URL owner {owner_parsed.username!r}; "
+            "owner credentials are for migrations only."
         )
     pw = settings.outlook_app_password or (unquote(parsed.password) if parsed.password else None)
     return dsn, pw
@@ -1685,15 +1694,49 @@ def _open_store(settings: Settings) -> tuple[MemoryStore, str | None]:
         connect_timeout=2,
         row_factory=dict_row,
     )
-    cand_row = cand.execute("SELECT current_user AS role_name").fetchone()
+    cand_row = cand.execute(
+        """
+        SELECT current_user AS role_name,
+               COALESCE(r.rolsuper, false) AS is_super,
+               COALESCE(r.rolcreatedb, false) AS can_createdb,
+               COALESCE(r.rolcreaterole, false) AS can_createrole
+        FROM pg_roles r
+        WHERE r.rolname = current_user
+        """
+    ).fetchone()
+    if cand_row is None:
+        cand_row = cand.execute("SELECT current_user AS role_name").fetchone()
     cand_role = str(cand_row["role_name"]) if cand_row else ""
-    if cand_role != settings.outlook_ledger_role or cand_role == owner_role:
+    is_privileged = bool(
+        cand_row
+        and (
+            cand_row.get("is_super")
+            or cand_row.get("can_createdb")
+            or cand_row.get("can_createrole")
+        )
+    )
+    bad_grants = cand.execute(
+        """
+        SELECT table_name, privilege_type
+        FROM information_schema.role_table_grants
+        WHERE grantee = current_user
+          AND table_name IN ('outlook_forecasts', 'outlook_outcomes')
+          AND privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE')
+        """
+    ).fetchall()
+    if (
+        cand_role != settings.outlook_ledger_role
+        or cand_role == owner_role
+        or is_privileged
+        or bad_grants
+    ):
         cand.close()
         conn.close()
         raise RuntimeError(
             f"Startup configuration error: OUTLOOK_LEDGER_DATABASE_URL authenticated as "
-            f"{cand_role!r}; expected restricted role {settings.outlook_ledger_role!r} "
-            f"distinct from owner {owner_role!r}."
+            f"{cand_role!r} (privileged={is_privileged}, forbidden_grants={len(bad_grants)}); "
+            f"expected restricted role {settings.outlook_ledger_role!r} distinct from owner "
+            f"{owner_role!r} (owner credentials are for migrations only)."
         )
 
     store = PostgresStore(
@@ -1703,9 +1746,10 @@ def _open_store(settings: Settings) -> tuple[MemoryStore, str | None]:
         ledger_conn_error=None,
     )
     log.info(
-        "PostgreSQL schema ready (timescaledb=%s, ledger_role=%s)",
-        has_timescale,
+        "PostgreSQL ready: Outlook ledger runtime uses only %s "
+        "(owner credentials are for migrations only; timescaledb=%s)",
         cand_role,
+        has_timescale,
     )
     return store, None
 
