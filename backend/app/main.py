@@ -36,6 +36,16 @@ from market.universe import resolve
 from news.feeds import load_news_config
 from news.ingest import enrich_news_item, fetch_news_feeds
 from news.intelligence import process_news_intelligence
+from options.analytics import (
+    bsm_greeks,
+    compute_max_pain,
+    compute_oi_change,
+    compute_payoff_summary,
+    compute_pcr,
+    implied_volatility,
+    load_options_config,
+    merge_greek_provenance,
+)
 from outlook.explain import explain_market_outlook
 from outlook.ledger import LedgerRequiresPostgresError, list_forecasts
 from outlook.resolver import resolve_due_forecasts
@@ -206,6 +216,33 @@ class PriceAlertRuleIn(BaseModel):
     tradingsymbol: str
     condition: str  # above | below
     target_price: str
+
+
+class OptionLegIn(BaseModel):
+    option_type: str  # CE | PE
+    side: str  # BUY | SELL
+    strike: float
+    premium: float
+    quantity: int = 1
+
+
+class OptionsAnalyzeIn(BaseModel):
+    spot: float
+    strike: float
+    days_to_expiry: float
+    option_type: str = "CE"
+    volatility: float | None = 0.16
+    market_price: float | None = None
+    risk_free_rate: float | None = None
+    dividend_yield: float | None = None
+    provider_greeks: dict[str, float] | None = None
+    provider_name: str | None = None
+    lot_size: int = 1
+    legs: list[OptionLegIn] | None = None
+
+
+class OptionsChainSummaryIn(BaseModel):
+    rows: list[dict] = []
 
 
 class Hub:
@@ -1546,6 +1583,107 @@ def create_app(
         if not ok:
             raise HTTPException(status_code=404, detail="Alert not found")
         return {"ok": True, "id": alert_id}
+
+    @app.get("/api/options/config")
+    def options_config_route():
+        cfg = load_options_config()
+        return {
+            **cfg,
+            "chain_feed_status": "UNAVAILABLE",
+            "chain_feed_reason": (
+                "Live NSE/BSE option chain feed is UNAVAILABLE in current provider mode; "
+                "use the BSM & Payoff math calculator or supply chain rows."
+            ),
+        }
+
+    @app.post("/api/options/analyze")
+    def options_analyze_route(body: OptionsAnalyzeIn):
+        cfg = load_options_config()
+        rate = float(
+            body.risk_free_rate if body.risk_free_rate is not None else cfg["risk_free_rate"]
+        )
+        div = float(
+            body.dividend_yield if body.dividend_yield is not None else cfg["dividend_yield"]
+        )
+        basis = int(cfg.get("day_count_basis", 365))
+        ttm_years = max(0.0, float(body.days_to_expiry) / float(basis))
+        opt = body.option_type.strip().upper()
+        if opt not in {"CE", "PE"}:
+            raise HTTPException(status_code=400, detail="option_type must be CE or PE")
+        if body.spot <= 0 or body.strike <= 0:
+            raise HTTPException(status_code=400, detail="spot and strike must be positive")
+
+        iv_result = None
+        vol = float(body.volatility if body.volatility is not None else 0.16)
+        if body.market_price is not None:
+            iv_cfg = cfg.get("iv_solver", {})
+            iv_result = implied_volatility(
+                market_price=float(body.market_price),
+                spot=float(body.spot),
+                strike=float(body.strike),
+                ttm_years=ttm_years,
+                rate=rate,
+                option_type=opt,  # type: ignore[arg-type]
+                dividend_yield=div,
+                min_vol=float(iv_cfg.get("min_vol", 1e-4)),
+                max_vol=float(iv_cfg.get("max_vol", 5.0)),
+                tol=float(iv_cfg.get("tolerance", 1e-6)),
+                max_iter=int(iv_cfg.get("max_iterations", 100)),
+            )
+            if iv_result["status"] == "OK" and iv_result["iv"] is not None:
+                vol = float(iv_result["iv"])
+
+        greeks = bsm_greeks(
+            spot=float(body.spot),
+            strike=float(body.strike),
+            ttm_years=ttm_years,
+            rate=rate,
+            vol=vol,
+            option_type=opt,  # type: ignore[arg-type]
+            dividend_yield=div,
+            day_count_basis=basis,
+        )
+        provenance = merge_greek_provenance(
+            computed={**greeks, "iv": round(vol, 6)},
+            provider_greeks=body.provider_greeks,
+            provider_name=body.provider_name,
+        )
+        payoff = (
+            compute_payoff_summary(
+                legs=[leg.model_dump() for leg in body.legs],
+                spot=float(body.spot),
+                lot_size=max(1, int(body.lot_size)),
+            )
+            if body.legs
+            else None
+        )
+        return {
+            "status": "OK",
+            "exercise_style": "EUROPEAN",
+            "ttm_years": round(ttm_years, 6),
+            "rate": rate,
+            "dividend_yield": div,
+            "volatility_used": round(vol, 6),
+            "iv": iv_result,
+            "greeks": greeks,
+            "provenance": provenance,
+            "payoff": payoff,
+            "disclosures": cfg["disclosures"],
+        }
+
+    @app.post("/api/options/chain/summary")
+    def options_chain_summary_route(body: OptionsChainSummaryIn):
+        cfg = load_options_config()
+        pcr = compute_pcr(body.rows)
+        oi_change = compute_oi_change(body.rows)
+        max_pain = compute_max_pain(body.rows)
+        return {
+            "status": "OK" if body.rows else "UNAVAILABLE",
+            "pcr": pcr,
+            "oi_change": oi_change,
+            "max_pain": max_pain,
+            "disclosures": cfg["disclosures"],
+        }
 
     @app.get("/auth/kite/login")
     def kite_login():

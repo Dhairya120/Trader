@@ -792,6 +792,60 @@ export type SchedulerJobsDiagnosticsResponse = {
   }[];
 };
 
+export type OptionsConfigResponse = {
+  risk_free_rate: number;
+  dividend_yield: number;
+  day_count_basis: number;
+  expiry_close_ist: string;
+  disclosures: string[];
+  chain_feed_status: "UNAVAILABLE" | "ACTIVE";
+  chain_feed_reason: string;
+};
+
+export type OptionsAnalyzeResponse = {
+  status: string;
+  exercise_style: "EUROPEAN";
+  ttm_years: number;
+  rate: number;
+  dividend_yield: number;
+  volatility_used: number;
+  iv: {
+    status: "OK" | "UNAVAILABLE";
+    iv: number | null;
+    iv_pct: number | null;
+    iterations: number;
+    method: string;
+    reason: string | null;
+  } | null;
+  greeks: {
+    price: number;
+    intrinsic_value: number;
+    extrinsic_value: number;
+    delta: number;
+    gamma: number;
+    theta_per_day: number;
+    vega_per_1pct: number;
+    rho_per_1pct: number;
+  };
+  provenance: {
+    provenance: "COMPUTED_BSM" | "PROVIDER" | "DUAL_COMPARE";
+    provider_name: string | null;
+    computed_bsm: Record<string, number> | null;
+    provider: Record<string, number> | null;
+    diffs: Record<string, number>;
+  };
+  payoff: {
+    status: string;
+    net_cashflow_inr: number;
+    max_profit_inr: number | string | null;
+    max_loss_inr: number | string | null;
+    breakevens: number[];
+    curve: { spot: number; pnl: number }[];
+    disclosures: string[];
+  } | null;
+  disclosures: string[];
+};
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:5000";
 
 export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {

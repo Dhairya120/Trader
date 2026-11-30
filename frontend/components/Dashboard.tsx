@@ -12,6 +12,7 @@ import {
 import PriceChart from "./PriceChart";
 import Phase45Panels from "./Phase45Panels";
 import MarketOutlookPanel from "./MarketOutlookPanel";
+import OptionsPanel from "./OptionsPanel";
 import AlertsDrawer from "./AlertsDrawer";
 import {
   type AiSummaryResponse,
@@ -1267,6 +1268,8 @@ export default function Dashboard() {
         timeframe={timeframe}
         onSelectSetup={setActiveSetup}
       />
+
+      <OptionsPanel selected={selectedEffective} />
 
       <MarketOutlookPanel />
 

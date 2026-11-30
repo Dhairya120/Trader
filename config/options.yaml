@@ -1,0 +1,20 @@
+# NSE/BSE European Options Analytics Configuration
+# See docs/integrations/nse_options.md for conventions and risk disclosures.
+
+risk_free_rate: 0.068          # Annualized continuous rate (6.80% Indian 91d T-Bill / MIBOR proxy)
+dividend_yield: 0.012          # Annualized continuous dividend yield (1.20% broad index proxy)
+day_count_basis: 365           # Calendar days per year for T = days / 365
+expiry_close_ist: "15:30:00"   # NSE/BSE F&O expiry cutoff in Asia/Kolkata
+
+iv_solver:
+  min_vol: 0.0001
+  max_vol: 5.0
+  tolerance: 0.000001
+  max_iterations: 100
+
+disclosures:
+  - "Options analytics are mathematical estimates only — not investment advice or guaranteed F&O signals."
+  - "Time decay (Theta) erodes long option value daily and accelerates sharply into weekly/monthly expiry."
+  - "Open Interest (OI), PCR, and Max Pain reflect historical/current positioning and do not guarantee future price direction."
+  - "BSM assumes constant volatility and log-normal returns; real NSE/BSE options exhibit volatility skew, gap risk, and STT/impact costs."
+
