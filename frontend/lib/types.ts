@@ -869,6 +869,11 @@ export type VerifiedTipPayload = {
   basis: string;
   confluenceScore?: string;
   riskReward?: number;
+  expiryDate?: string;
+  expiryLabel?: string;
+  expiryType?: "WEEKLY" | "MONTHLY";
+  dteDays?: number;
+  isExpiryDay?: boolean;
   isSimulated: boolean;
 };
 
@@ -886,6 +891,11 @@ export type TipVerificationResponse = {
   session_state: string;
   confluence_score: string;
   risk_reward: number | null;
+  expiry_date?: string;
+  expiry_label?: string;
+  expiry_type?: "WEEKLY" | "MONTHLY";
+  dte_days?: number;
+  is_expiry_day?: boolean;
   summary: string;
   reason: string;
   checks: TipVerificationCheck[];

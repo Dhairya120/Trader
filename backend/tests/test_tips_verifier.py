@@ -9,7 +9,35 @@ from app.main import create_app
 from app.store import MemoryStore
 from market.session import IST
 from providers.factory import build_provider
-from tips.verifier import verify_tip_candidate
+from tips.verifier import next_index_expiry, verify_tip_candidate
+
+
+def test_next_index_expiry_schedule():
+    # Monday 2026-11-30 10:00 IST -> NIFTY Tuesday (1d), SENSEX Thursday (3d),
+    # NIFTY BANK last Tuesday of Dec 2026 (29 Dec)
+    mon = datetime(2026, 11, 30, 10, 0, tzinfo=IST)
+    nifty_exp = next_index_expiry("NIFTY 50", now=mon)
+    sensex_exp = next_index_expiry("SENSEX", now=mon)
+    bank_exp = next_index_expiry("NIFTY BANK", now=mon)
+    assert nifty_exp["expiry_date"] == "2026-12-01"
+    assert nifty_exp["expiry_type"] == "WEEKLY"
+    assert nifty_exp["dte_days"] == 1
+    assert sensex_exp["expiry_date"] == "2026-12-03"
+    assert sensex_exp["dte_days"] == 3
+    assert bank_exp["expiry_date"] == "2026-12-29"
+    assert bank_exp["expiry_type"] == "MONTHLY"
+
+    # On NIFTY expiry day (Tuesday 2026-12-01) at 11:00 IST -> 0 DTE same day
+    tue_morning = datetime(2026, 12, 1, 11, 0, tzinfo=IST)
+    same_day = next_index_expiry("NIFTY 50", now=tue_morning)
+    assert same_day["is_expiry_day"] is True
+    assert same_day["expiry_date"] == "2026-12-01"
+
+    # After 14:30 IST on expiry day -> rolls to next week (2026-12-08)
+    tue_late = datetime(2026, 12, 1, 14, 45, tzinfo=IST)
+    rolled = next_index_expiry("NIFTY 50", now=tue_late)
+    assert rolled["expiry_date"] == "2026-12-08"
+    assert rolled["rolled_next"] is True
 
 
 def _strong_bullish_indicators(spot: float = 24250.0) -> dict:

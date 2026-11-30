@@ -372,7 +372,11 @@ export default function TipsSection({
 
       {/* Latest Verification Checklists (shows PASS/FAIL reasons transparently) */}
       {reports.length > 0 ? (
-        <div className="mt-4 grid gap-3 md:grid-cols-3">
+        <div
+          className={`mt-4 grid gap-3 ${
+            reports.length === 1 ? "grid-cols-1 max-w-2xl" : "md:grid-cols-3"
+          }`}
+        >
           {reports.map((rep) => {
             const isNoCall = rep.verdict === "NO_CALL";
             return (
@@ -384,8 +388,21 @@ export default function TipsSection({
                     : "border-emerald-400/40 bg-emerald-500/10"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <strong className="text-sm font-semibold">{rep.short_name}</strong>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-sm font-semibold">{rep.short_name}</strong>
+                    {rep.expiry_label ? (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                          rep.is_expiry_day
+                            ? "border-amber-400/50 bg-amber-400/15 text-amber-300"
+                            : "border-white/15 bg-white/5 text-white/65"
+                        }`}
+                      >
+                        Exp {rep.expiry_label}
+                      </span>
+                    ) : null}
+                  </div>
                   <span
                     className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                       isNoCall
@@ -473,10 +490,23 @@ export default function TipsSection({
                 </div>
 
                 <div className="tip-box-inner mt-2.5 space-y-1.5 rounded-xl border p-3 font-mono">
-                  <div className="text-sm font-bold tracking-wide text-white">
-                    {tip.contractLabel} FROM {tip.entryLow}
-                    {"//"}
-                    {tip.entryHigh}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-sm font-bold tracking-wide text-white">
+                      {tip.contractLabel} FROM {tip.entryLow}
+                      {"//"}
+                      {tip.entryHigh}
+                    </span>
+                    {tip.expiryLabel ? (
+                      <span
+                        className={`rounded border px-1.5 py-0.5 font-sans text-[10px] font-semibold ${
+                          tip.isExpiryDay
+                            ? "border-amber-400/50 bg-amber-400/15 text-amber-300"
+                            : "border-white/15 bg-white/5 text-white/65"
+                        }`}
+                      >
+                        Exp {tip.expiryLabel}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="text-xs font-semibold text-up">
                     TARGET - {tip.targets.join("  ")}

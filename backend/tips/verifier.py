@@ -8,9 +8,10 @@ or nearby S/R leaves insufficient Risk:Reward room.
 
 from __future__ import annotations
 
+import calendar
 import math
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from options.analytics import bsm_price
@@ -83,6 +84,83 @@ def _round_level(value: float, step: float = 0.05) -> float:
     return round(round(value / step) * step, 2)
 
 
+def _last_weekday_of_month(year: int, month: int, weekday: int) -> datetime.date:
+    last_day = calendar.monthrange(year, month)[1]
+    d = datetime(year, month, last_day).date()
+    while d.weekday() != weekday:
+        d -= timedelta(days=1)
+    return d
+
+
+def next_index_expiry(tradingsymbol: str, now: datetime | None = None) -> dict[str, Any]:
+    """Compute the upcoming F&O expiry date and DTE for NIFTY 50, NIFTY BANK, SENSEX, or stocks.
+
+    Schedule (SEBI/NSE/BSE):
+    - NIFTY 50: Weekly every Tuesday (weekday=1)
+    - SENSEX: Weekly every Thursday (weekday=3)
+    - NIFTY BANK & stocks: Monthly on last Tuesday of month (weekday=1)
+    Rolls to the next expiry after 14:30 IST on expiry day to avoid late 0-DTE crush.
+    """
+    ref = now if now is not None else datetime.now()
+    today = ref.date()
+    upper = tradingsymbol.strip().upper()
+    late_expiry_cutoff = ref.hour > 14 or (ref.hour == 14 and ref.minute >= 30)
+
+    if "SENSEX" in upper:
+        target_wd = 3  # Thursday
+        expiry_type = "WEEKLY"
+        delta = (target_wd - today.weekday()) % 7
+        exp_date = today + timedelta(days=delta)
+        rolled = False
+        if delta == 0 and late_expiry_cutoff:
+            exp_date = exp_date + timedelta(days=7)
+            rolled = True
+    elif "NIFTY" in upper and "BANK" not in upper:
+        target_wd = 1  # Tuesday
+        expiry_type = "WEEKLY"
+        delta = (target_wd - today.weekday()) % 7
+        exp_date = today + timedelta(days=delta)
+        rolled = False
+        if delta == 0 and late_expiry_cutoff:
+            exp_date = exp_date + timedelta(days=7)
+            rolled = True
+    else:
+        target_wd = 1  # Last Tuesday (NIFTY BANK / equities)
+        expiry_type = "MONTHLY"
+        exp_date = _last_weekday_of_month(today.year, today.month, target_wd)
+        rolled = False
+        if exp_date < today or (exp_date == today and late_expiry_cutoff):
+            next_month = 1 if today.month == 12 else today.month + 1
+            next_year = today.year + 1 if today.month == 12 else today.year
+            exp_date = _last_weekday_of_month(next_year, next_month, target_wd)
+            if exp_date == today:
+                rolled = True
+
+    dte_days = max(0, (exp_date - today).days)
+    is_expiry_day = dte_days == 0
+    if is_expiry_day:
+        # Approximate remaining session fraction down to 0.25d for BSM stability
+        close_dt = ref.replace(hour=15, minute=30, second=0, microsecond=0)
+        rem_hours = max(0.5, (close_dt - ref).total_seconds() / 3600.0)
+        bsm_dte = max(0.25, rem_hours / 24.0)
+        dte_tag = "0 DTE · EXPIRY TODAY"
+    else:
+        bsm_dte = float(dte_days)
+        dte_tag = f"{dte_days}d left"
+
+    date_short = exp_date.strftime("%d %b")
+    return {
+        "expiry_date": exp_date.isoformat(),
+        "expiry_short": date_short,
+        "expiry_label": f"{date_short} ({expiry_type.title()} · {dte_tag})",
+        "expiry_type": expiry_type,
+        "days_to_expiry": round(bsm_dte, 2),
+        "dte_days": dte_days,
+        "is_expiry_day": is_expiry_day,
+        "rolled_next": rolled,
+    }
+
+
 def _nearest_barrier(
     spot: float,
     zones: list[dict[str, Any]],
@@ -120,7 +198,7 @@ def verify_tip_candidate(
     news_tilt: dict[str, Any] | None = None,
     option_rate: float = 0.065,
     option_vol: float = 0.14,
-    days_to_expiry: float = 4.0,
+    days_to_expiry: float | None = None,
     allow_simulated: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -128,6 +206,10 @@ def verify_tip_candidate(
     ex_clean = exchange.strip().upper()
     sym_clean = tradingsymbol.strip().upper()
     mode_clean = "SPOT" if mode.strip().upper() == "SPOT" else "FNO"
+    expiry_info = next_index_expiry(sym_clean, now=now)
+    effective_dte = (
+        days_to_expiry if days_to_expiry is not None else float(expiry_info["days_to_expiry"])
+    )
     checks: list[VerificationCheck] = []
 
     # 1. Data freshness gate (refuse simulated/stale unless explicit practice mode)
@@ -412,6 +494,11 @@ def verify_tip_candidate(
             "session_state": session_state,
             "confluence_score": f"{confluence_hits}/5",
             "risk_reward": rr_ratio,
+            "expiry_date": expiry_info["expiry_date"],
+            "expiry_label": expiry_info["expiry_label"],
+            "expiry_type": expiry_info["expiry_type"],
+            "dte_days": expiry_info["dte_days"],
+            "is_expiry_day": expiry_info["is_expiry_day"],
             "summary": (
                 f"NO TIP on {_short_label(sym_clean)} — "
                 f"verification failed ({len(failed)}/{len(checks)} gates blocked). "
@@ -428,16 +515,17 @@ def verify_tip_candidate(
         if now is not None
         else datetime.now().strftime("%I:%M %p").lstrip("0")
     )
+    expiry_note = " · 0-DTE Expiry Day" if expiry_info["is_expiry_day"] else ""
     basis = (
         f"{confluence_hits}/5 aligned ({', '.join(confluence_notes[:3])}) · "
-        f"ADX {adx_val:.1f} · R:R 1:{rr_ratio:.1f}"
+        f"ADX {adx_val:.1f} · R:R 1:{rr_ratio:.1f}{expiry_note}"
     )
 
     if mode_clean == "FNO":
         opt_type = "CE" if expected_dir == "BUY" else "PE"
         step = _strike_step(sym_clean)
         strike = int(round(spot / step) * step)
-        ttm = max(days_to_expiry, 1.0) / 365.0
+        ttm = max(effective_dte, 0.25) / 365.0
         fair_prem = bsm_price(
             spot=spot,
             strike=float(strike),
@@ -491,6 +579,11 @@ def verify_tip_candidate(
         "basis": basis,
         "confluenceScore": f"{confluence_hits}/5",
         "riskReward": rr_ratio,
+        "expiryDate": expiry_info["expiry_date"],
+        "expiryLabel": expiry_info["expiry_label"],
+        "expiryType": expiry_info["expiry_type"],
+        "dteDays": expiry_info["dte_days"],
+        "isExpiryDay": expiry_info["is_expiry_day"],
         "isSimulated": freshness == "SIMULATED",
     }
 
@@ -508,6 +601,11 @@ def verify_tip_candidate(
         "session_state": session_state,
         "confluence_score": f"{confluence_hits}/5",
         "risk_reward": rr_ratio,
+        "expiry_date": expiry_info["expiry_date"],
+        "expiry_label": expiry_info["expiry_label"],
+        "expiry_type": expiry_info["expiry_type"],
+        "dte_days": expiry_info["dte_days"],
+        "is_expiry_day": expiry_info["is_expiry_day"],
         "summary": (
             f"PRACTICE SETUP on {_short_label(sym_clean)} "
             "(simulated price, technical gates passed)"
