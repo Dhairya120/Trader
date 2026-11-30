@@ -13,6 +13,7 @@ import PriceChart from "./PriceChart";
 import Phase45Panels from "./Phase45Panels";
 import MarketOutlookPanel from "./MarketOutlookPanel";
 import OptionsPanel from "./OptionsPanel";
+import TipsSection from "./TipsSection";
 import AlertsDrawer from "./AlertsDrawer";
 import {
   type AiSummaryResponse,
@@ -78,7 +79,9 @@ export default function Dashboard() {
   const [activeSetup, setActiveSetup] = useState<TradeSetup | null>(null);
   const [alerts, setAlerts] = useState<AlertsPayload | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
-  const [showTips, setShowTips] = useState(false);
+  const [activeTab, setActiveTab] = useState<
+    "market" | "tips" | "options" | "paper" | "news" | "all"
+  >("market");
   const [toggles, setToggles] = useState({
     ema20: true,
     ema50: false,
@@ -457,147 +460,108 @@ export default function Dashboard() {
     : null;
   const activeReport = overview?.reports[reportTab];
 
+  const allQuotesPool = useMemo(
+    () => [...visibleIndices, ...visibleSectors, ...visibleWatchlist],
+    [visibleIndices, visibleSectors, visibleWatchlist],
+  );
+
   return (
     <main className="min-h-screen text-white/90">
       {simulated ? <div className="watermark">SIMULATED</div> : null}
-      <header className="glass-header sticky top-0 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-xs">
-        <strong className="text-sm font-semibold tracking-wider text-white">TERMINAL</strong>
-        <span
-          className={
-            session?.state === "OPEN" || session?.state === "SPECIAL_SESSION"
-              ? "text-up"
-              : session?.state === "UNKNOWN"
-                ? "text-down"
-                : "text-amber-300"
-          }
-        >
-          {session?.label ?? "Session unavailable"}
-        </span>
-        <span className="num text-white/50">{clock} IST</span>
-        {status?.session_state ? (
+      <header className="glass-header sticky top-0 z-30">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)]" />
+            <strong className="text-sm font-semibold tracking-wider text-white">TERMINAL</strong>
+          </div>
           <span
-            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-              status.session_state === "ACTIVE"
-                ? "border-up/40 bg-up/10 text-up"
-                : status.session_state === "NOT_CONFIGURED"
-                  ? "border-amber-300/40 bg-amber-400/10 text-amber-300"
-                  : status.session_state === "ERROR"
-                    ? "border-down/40 bg-down/10 text-down"
-                    : "border-white/10 bg-white/5 text-white/55"
-            }`}
+            className={
+              session?.state === "OPEN" || session?.state === "SPECIAL_SESSION"
+                ? "text-up"
+                : session?.state === "UNKNOWN"
+                  ? "text-down"
+                  : "text-amber-300"
+            }
           >
-            {status.session_state}
+            {session?.label ?? "Session unavailable"}
           </span>
-        ) : null}
-        <span className="hidden text-white/50 sm:inline">
-          {status?.message ?? "Checking data session"}
-        </span>
-        {status?.budget && status.budget.daily_limit > 0 ? (
-          <span className="num rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-white/55">
-            Budget {status.budget.daily_used}/{status.budget.daily_limit} ({status.budget.pct_used}
-            %)
+          <span className="num text-white/50">{clock} IST</span>
+          {status?.session_state ? (
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                status.session_state === "ACTIVE"
+                  ? "border-up/40 bg-up/10 text-up"
+                  : status.session_state === "NOT_CONFIGURED"
+                    ? "border-amber-300/40 bg-amber-400/10 text-amber-300"
+                    : status.session_state === "ERROR"
+                      ? "border-down/40 bg-down/10 text-down"
+                      : "border-white/10 bg-white/5 text-white/55"
+              }`}
+            >
+              {status.session_state}
+            </span>
+          ) : null}
+          {status?.budget && status.budget.daily_limit > 0 ? (
+            <span className="num hidden rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-white/55 md:inline">
+              Budget {status.budget.daily_used}/{status.budget.daily_limit} ({status.budget.pct_used}
+              %)
+            </span>
+          ) : null}
+          {status?.subscription_caps && status.subscription_caps.dropped_count > 0 ? (
+            <span className="rounded-full border border-amber-300/40 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-300">
+              Capped: {status.subscription_caps.dropped_count} dropped
+            </span>
+          ) : null}
+          {status?.last_error ? (
+            <span className="text-xs text-down">({status.last_error})</span>
+          ) : null}
+          {status?.login_path && !status.connected ? (
+            <a
+              className="glass-pill-active rounded-full px-2.5 py-0.5 text-[11px] font-medium hover:brightness-110"
+              href={`${API_URL}${status.login_path}`}
+            >
+              Log in to Kite
+            </a>
+          ) : null}
+          <span className={socketState === "connected" ? "text-white/45" : "text-amber-300"}>
+            feed {socketState}
           </span>
-        ) : null}
-        {status?.subscription_caps && status.subscription_caps.dropped_count > 0 ? (
-          <span className="rounded-full border border-amber-300/40 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-300">
-            Capped: {status.subscription_caps.dropped_count} dropped
-          </span>
-        ) : null}
-        {status?.last_error ? (
-          <span className="text-xs text-down">({status.last_error})</span>
-        ) : null}
-        {status?.login_path && !status.connected ? (
-          <a
-            className="glass-pill-active rounded-full px-2.5 py-0.5 text-[11px] font-medium hover:brightness-110"
-            href={`${API_URL}${status.login_path}`}
-          >
-            Log in to Kite
-          </a>
-        ) : null}
-        <span className={socketState === "connected" ? "text-white/50" : "text-amber-300"}>
-          feed {socketState}
-        </span>
-        {httpError ? (
-          <span className="text-down">{httpError}</span>
-        ) : !apiReachable ? (
-          <span className="text-down">API unreachable</span>
-        ) : null}
-        {health && health.database !== "up" ? (
-          <span className="text-amber-300/90">database {health.database}</span>
-        ) : null}
-        <div className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowTips((prev) => !prev)}
-            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
-              showTips ? "glass-pill-active" : "glass-btn text-white/75"
-            }`}
-          >
-            {showTips ? "Hide Tips" : "How to Get Tips"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setAlertsOpen(true)}
-            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
-              (alerts?.unread_count ?? 0) > 0
-                ? "border border-amber-300/40 bg-amber-400/10 text-amber-300"
-                : "glass-btn text-white/75"
-            }`}
-          >
-            Alerts ({alerts?.unread_count ?? 0})
-          </button>
-          <span className="hidden text-[11px] text-white/40 xl:inline">
-            Analysis tool, not investment advice.
-          </span>
+          {httpError ? (
+            <span className="text-down">{httpError}</span>
+          ) : !apiReachable ? (
+            <span className="text-down">API unreachable</span>
+          ) : null}
+          {health && health.database !== "up" ? (
+            <span className="hidden text-amber-300/80 lg:inline">db {health.database}</span>
+          ) : null}
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab("tips")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition-all ${
+                activeTab === "tips"
+                  ? "border border-sky-400/60 bg-sky-500/25 text-white"
+                  : "border border-sky-400/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+              }`}
+            >
+              Tips &amp; Signals
+            </button>
+            <button
+              type="button"
+              onClick={() => setAlertsOpen(true)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+                (alerts?.unread_count ?? 0) > 0
+                  ? "border border-amber-300/40 bg-amber-400/10 text-amber-300"
+                  : "glass-btn text-white/75"
+              }`}
+            >
+              Alerts ({alerts?.unread_count ?? 0})
+            </button>
+          </div>
         </div>
       </header>
 
-      {showTips ? (
-        <div className="mx-4 mt-4 glass-panel p-4 text-xs">
-          <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
-            <strong className="uppercase tracking-widest text-accent">
-              Quick Guide — How to Get Signals, Setups &amp; Market Tips
-            </strong>
-            <button
-              type="button"
-              onClick={() => setShowTips(false)}
-              className="text-white/50 hover:text-white"
-            >
-              Dismiss
-            </button>
-          </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="glass-card p-3">
-              <div className="font-semibold text-white/95">1. Pick an Asset</div>
-              <p className="mt-1 text-white/60">
-                Click any index/sector card above, or search &amp; add stocks (e.g. RELIANCE, TCS) in
-                the Watchlist.
-              </p>
-            </div>
-            <div className="glass-card p-3">
-              <div className="font-semibold text-white/95">2. Get Trade Setups</div>
-              <p className="mt-1 text-white/60">
-                In <strong>Deterministic Trade Setups</strong>, choose Intraday or Swing and click{" "}
-                <strong>Evaluate</strong> to see entry, stop-loss, and target levels.
-              </p>
-            </div>
-            <div className="glass-card p-3">
-              <div className="font-semibold text-white/95">3. AI &amp; News Insights</div>
-              <p className="mt-1 text-white/60">
-                Click <strong>Refresh feeds</strong> for verified market news, and{" "}
-                <strong>Explain facts</strong> or <strong>Explain Outlook</strong> for AI summaries.
-              </p>
-            </div>
-            <div className="glass-card p-3">
-              <div className="font-semibold text-white/95">4. Size &amp; Paper Trade</div>
-              <p className="mt-1 text-white/60">
-                Use <strong>Risk Engine</strong> to calculate safe quantity, and{" "}
-                <strong>Paper Trade</strong> to practice without risking real money.
-              </p>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <div className="mx-auto max-w-[1440px]">
 
       {status?.provider === "simulated" || selectedEffective?.freshness === "SIMULATED" ? (
         <div className="mx-4 mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-4 py-2 text-xs font-medium text-amber-200 backdrop-blur-md">
@@ -664,6 +628,57 @@ export default function Dashboard() {
         })}
       </section>
 
+      <nav className="mx-4 mb-4 flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-1.5 backdrop-blur-xl">
+        {(
+          [
+            { key: "market", label: "Market & Chart" },
+            { key: "tips", label: "Tips & Signals" },
+            { key: "options", label: "F&O / Options" },
+            { key: "paper", label: "Paper & Risk" },
+            { key: "news", label: "News & AI" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setActiveTab(tab.key)}
+            className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all ${
+              activeTab === tab.key
+                ? "glass-pill-active shadow-sm"
+                : "text-white/60 hover:bg-white/[0.06] hover:text-white"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setActiveTab(activeTab === "all" ? "market" : "all")}
+          className={`ml-auto rounded-xl px-3 py-1.5 text-[11px] font-medium transition-all ${
+            activeTab === "all"
+              ? "glass-pill-active"
+              : "text-white/45 hover:bg-white/[0.05] hover:text-white/80"
+          }`}
+        >
+          {activeTab === "all" ? "Tabbed View" : "Show All"}
+        </button>
+      </nav>
+
+      {activeTab === "tips" || activeTab === "all" ? (
+        <div className="px-4 pb-6">
+          <TipsSection
+            selected={selectedEffective}
+            quotesPool={allQuotesPool}
+            analysis={analysis}
+            timeframe={timeframe}
+            isSimulated={
+              status?.provider === "simulated" || selectedEffective?.freshness === "SIMULATED"
+            }
+          />
+        </div>
+      ) : null}
+
+      {activeTab === "market" || activeTab === "all" ? (
       <section className="grid gap-4 px-4 pb-4 lg:grid-cols-[340px_1fr]">
         <div className="glass-panel overflow-hidden" tabIndex={0} onKeyDown={onWatchKey}>
           <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
@@ -889,7 +904,9 @@ export default function Dashboard() {
           />
         </div>
       </section>
+      ) : null}
 
+      {activeTab === "market" || activeTab === "all" ? (
       <section className="grid gap-4 px-4 pb-6 lg:grid-cols-2">
         <div className="glass-panel p-4">
           <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
@@ -1063,7 +1080,11 @@ export default function Dashboard() {
             </div>
           ) : null}
         </div>
+      </section>
+      ) : null}
 
+      {activeTab === "news" || activeTab === "all" ? (
+      <section className="grid gap-4 px-4 pb-6 lg:grid-cols-2">
         <div className="glass-panel p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
             <div className="flex items-center gap-2">
@@ -1186,7 +1207,11 @@ export default function Dashboard() {
             </div>
           ) : null}
         </div>
+      </section>
+      ) : null}
 
+      {activeTab === "news" || activeTab === "all" ? (
+      <section className="grid gap-4 px-4 pb-6 lg:grid-cols-2">
         <div className="glass-panel p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
             <div className="flex items-center gap-2">
@@ -1262,16 +1287,22 @@ export default function Dashboard() {
           )}
         </div>
       </section>
+      ) : null}
 
-      <Phase45Panels
-        selected={selectedEffective}
-        timeframe={timeframe}
-        onSelectSetup={setActiveSetup}
-      />
+      {activeTab === "paper" || activeTab === "all" ? (
+        <Phase45Panels
+          selected={selectedEffective}
+          timeframe={timeframe}
+          onSelectSetup={setActiveSetup}
+        />
+      ) : null}
 
-      <OptionsPanel selected={selectedEffective} />
+      {activeTab === "options" || activeTab === "all" ? (
+        <OptionsPanel selected={selectedEffective} />
+      ) : null}
 
-      <MarketOutlookPanel />
+      {activeTab === "news" || activeTab === "all" ? <MarketOutlookPanel /> : null}
+      </div>
 
       <AlertsDrawer
         open={alertsOpen}
