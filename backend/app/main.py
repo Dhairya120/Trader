@@ -63,6 +63,7 @@ from providers.budget import RequestBudgetManager, RequestPriority
 from providers.capabilities import resolve_provider_capability
 from providers.caps import CapAllocation, SymbolRequest, enforce_symbol_cap
 from providers.factory import build_provider
+from providers.groww.provider import GrowwProvider
 from providers.kite.provider import KiteProvider, next_6am_ist
 from providers.poller import UniverseQuotePoller, load_breadth_universe
 from pydantic import BaseModel
@@ -316,12 +317,27 @@ def create_app(
         app.state.store.ensure_daily_risk_state(_now(app).date())
         if provider is None:
             token, expiry = _saved_token(app.state.store, settings)
+            prov_name = settings.data_provider
             app.state.provider = build_provider(
                 settings,
                 token,
                 expiry,
-                on_session_invalid=lambda: app.state.store.invalidate_session("kite"),
+                on_session_invalid=lambda: app.state.store.invalidate_session(prov_name),
             )
+            if (
+                isinstance(app.state.provider, GrowwProvider)
+                and not app.state.provider.access_token
+                and settings.groww_api_key
+                and settings.groww_api_secret
+            ):
+                try:
+                    g_tok, g_exp = app.state.provider.authenticate(_now(app))
+                    if settings.app_secret:
+                        blob = encrypt_token(settings.app_secret, g_tok)
+                        app.state.store.save_session("groww", "groww", blob, _now(app), g_exp)
+                except Exception as exc:
+                    log.warning("Groww startup token generation failed: %s", exc)
+                    app.state.provider.last_error = str(exc)
         else:
             app.state.provider = provider
         if llm_client is None:
@@ -1805,6 +1821,21 @@ def create_app(
             "no_call_count": len(results) - verified_count,
             "disclaimer": TIPS_DISCLAIMER,
         }
+
+    @app.post("/auth/groww/refresh")
+    def groww_refresh():
+        current = app.state.provider
+        if not isinstance(current, GrowwProvider):
+            raise HTTPException(status_code=400, detail="DATA_PROVIDER is not groww")
+        if not current.api_key or not current.api_secret:
+            raise HTTPException(status_code=400, detail="Groww API key/secret not configured")
+        now = _now(app)
+        token, expiry = current.authenticate(now)
+        if app.state.settings.app_secret:
+            blob = encrypt_token(app.state.settings.app_secret, token)
+            app.state.store.save_session("groww", "groww", blob, now, expiry)
+        _bootstrap(app.state.store, current)
+        return {"status": "connected", "expires_at": expiry.isoformat()}
 
     @app.get("/auth/kite/login")
     def kite_login():

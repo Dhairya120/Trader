@@ -69,6 +69,30 @@ providers:
       1d: { canonical_interval: "day", max_days_per_request: 1800, max_total_days: null, includes_volume: true }
     notes: "Zerodha Kite Connect capability spec."
 
+  groww:
+    max_live_symbols: 1000
+    rate_limits:
+      per_second: 5
+      per_minute: 200
+      per_day: 20000
+    batch_quote_size: 50
+    single_instrument_quote_only: true
+    stream_carries_volume: false
+    supplies_option_greeks: true
+    supports_vix: true
+    vix_exchange: NSE
+    vix_symbol: "INDIA VIX"
+    token_lifetime_hours: 24.0
+    token_reset_rule: daily_expiry
+    history_limits:
+      1m: { canonical_interval: "1m", max_days_per_request: 7, max_total_days: 90, includes_volume: true }
+      5m: { canonical_interval: "5m", max_days_per_request: 15, max_total_days: 90, includes_volume: true }
+      10m: { canonical_interval: "10m", max_days_per_request: 30, max_total_days: 90, includes_volume: true }
+      1h: { canonical_interval: "60m", max_days_per_request: 90, max_total_days: 90, includes_volume: true }
+      4h: { canonical_interval: "240m", max_days_per_request: 90, max_total_days: 90, includes_volume: true }
+      1d: { canonical_interval: "1d", max_days_per_request: 1095, max_total_days: null, includes_volume: true }
+    notes: "Groww Trade API capability descriptor."
+
   groww_reference:
     max_live_symbols: 1000
     rate_limits:
