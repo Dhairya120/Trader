@@ -156,8 +156,8 @@ export default function OptionsPanel({ selected }: Props) {
             onChange={(e) => setOptionType(e.target.value as "CE" | "PE")}
             className="glass-input mt-1 w-full px-2.5 py-1.5"
           >
-            <option value="CE" className="bg-[#0a101d]">CE (Call)</option>
-            <option value="PE" className="bg-[#0a101d]">PE (Put)</option>
+            <option value="CE" className="glass-option">CE (Call)</option>
+            <option value="PE" className="glass-option">PE (Put)</option>
           </select>
         </label>
         <label className="block">
@@ -185,8 +185,8 @@ export default function OptionsPanel({ selected }: Props) {
               onChange={(e) => setSide(e.target.value as "BUY" | "SELL")}
               className="glass-input px-1.5 py-1.5"
             >
-              <option value="BUY" className="bg-[#0a101d]">BUY</option>
-              <option value="SELL" className="bg-[#0a101d]">SELL</option>
+              <option value="BUY" className="glass-option">BUY</option>
+              <option value="SELL" className="glass-option">SELL</option>
             </select>
             <input
               value={lotSizeInput}

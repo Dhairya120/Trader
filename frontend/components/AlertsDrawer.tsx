@@ -69,8 +69,8 @@ export default function AlertsDrawer({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
-      <aside className="flex h-full w-full max-w-md flex-col border-l border-white/[0.1] bg-[#070b14]/90 p-5 text-xs backdrop-blur-2xl">
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
+      <aside className="glass-drawer flex h-full w-full max-w-md flex-col p-5 text-xs">
         <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div>
             <strong className="text-sm font-semibold tracking-wide text-white/95">
@@ -99,8 +99,8 @@ export default function AlertsDrawer({
               onChange={(e) => setRuleEx(e.target.value)}
               className="glass-input px-2 py-1.5"
             >
-              <option value="NSE" className="bg-[#0a101d]">NSE</option>
-              <option value="BSE" className="bg-[#0a101d]">BSE</option>
+              <option value="NSE" className="glass-option">NSE</option>
+              <option value="BSE" className="glass-option">BSE</option>
             </select>
             <input
               value={ruleSym}
@@ -113,8 +113,8 @@ export default function AlertsDrawer({
               onChange={(e) => setCondition(e.target.value as "above" | "below")}
               className="glass-input px-2 py-1.5"
             >
-              <option value="above" className="bg-[#0a101d]">Above (&gt;=)</option>
-              <option value="below" className="bg-[#0a101d]">Below (&lt;=)</option>
+              <option value="above" className="glass-option">Above (&gt;=)</option>
+              <option value="below" className="glass-option">Below (&lt;=)</option>
             </select>
             <input
               value={targetPrice}

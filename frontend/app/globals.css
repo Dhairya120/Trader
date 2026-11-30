@@ -2,86 +2,285 @@
 @tailwind components;
 @tailwind utilities;
 
-html,
-body {
-  background:
-    radial-gradient(circle at 12% 10%, rgba(56, 189, 248, 0.08), transparent 36%),
-    radial-gradient(circle at 88% 18%, rgba(52, 211, 153, 0.06), transparent 34%),
-    linear-gradient(160deg, #05080f 0%, #0a101d 52%, #060911 100%);
-  background-attachment: fixed;
-  color: rgba(248, 250, 252, 0.92);
-  font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
-  -webkit-font-smoothing: antialiased;
+/* ─── Design tokens ──────────────────────────────────────────────────── */
+:root {
+  /* Surfaces */
+  --bg-page:   #f4f6f8;
+  --bg-header: rgba(255, 255, 255, 0.96);
+  --bg-panel:  #ffffff;
+  --bg-card:   #f8fafc;
+  --bg-input:  #ffffff;
+  --bg-btn:    #f1f5f9;
+  --bg-btn-hover: #e2e8f0;
+  /* Borders */
+  --border-subtle: #e8ecf0;
+  --border-strong: #c8d0da;
+  /* Text */
+  --text-primary:   #0f172a;
+  --text-secondary: #475569;
+  --text-muted:     #94a3b8;
+  /* Brand / sentiment */
+  --accent-primary: #00b386;
+  --accent-up:      #00b386;
+  --accent-down:    #eb5b3c;
+  /* Shadows */
+  --shadow-panel: 0 1px 4px rgba(15,23,42,0.06), 0 6px 20px rgba(15,23,42,0.04);
+  --shadow-card:  0 1px 3px rgba(15,23,42,0.05);
 }
 
+html.dark {
+  --bg-page:   #060911;
+  --bg-header: rgba(6, 9, 17, 0.88);
+  --bg-panel:  rgba(255,255,255,0.045);
+  --bg-card:   rgba(255,255,255,0.055);
+  --bg-input:  rgba(255,255,255,0.07);
+  --bg-btn:    rgba(255,255,255,0.07);
+  --bg-btn-hover: rgba(255,255,255,0.13);
+  --border-subtle: rgba(255,255,255,0.09);
+  --border-strong: rgba(255,255,255,0.22);
+  --text-primary:   #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted:     #94a3b8;
+  --accent-primary: #00c896;
+  --accent-up:      #34d399;
+  --accent-down:    #f87171;
+  --shadow-panel: 0 8px 32px rgba(0,0,0,0.3);
+  --shadow-card:  0 2px 8px rgba(0,0,0,0.2);
+}
+
+/* ─── Base ───────────────────────────────────────────────────────────── */
+html, body {
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Monospace numbers */
 .num {
-  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-family: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 
+/* ─── Component tokens ───────────────────────────────────────────────── */
+/* Sticky header with blur */
 .glass-header {
-  background: rgba(6, 9, 17, 0.72);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--bg-header);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
+/* Panel card */
 .glass-panel {
-  background: rgba(255, 255, 255, 0.035);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 1rem;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.28);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.875rem;
+  box-shadow: var(--shadow-panel);
 }
 
+/* Inner card */
 .glass-card {
-  background: rgba(255, 255, 255, 0.04);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 0.75rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.625rem;
+  box-shadow: var(--shadow-card);
 }
 
+/* Input */
 .glass-input {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
   border-radius: 0.5rem;
-  color: rgba(248, 250, 252, 0.92);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  color: var(--text-primary);
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-
+.glass-input::placeholder { color: var(--text-muted); }
 .glass-input:focus {
   outline: none;
-  border-color: rgba(56, 189, 248, 0.45);
-  background: rgba(255, 255, 255, 0.07);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px rgba(0,179,134,0.1);
 }
 
+/* Button */
 .glass-btn {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--bg-btn);
+  border: 1px solid var(--border-subtle);
   border-radius: 0.5rem;
-  color: rgba(226, 232, 240, 0.85);
+  color: var(--text-secondary);
   transition: all 0.15s ease;
+  cursor: pointer;
 }
-
 .glass-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
+  background: var(--bg-btn-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
 }
+.glass-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
-.glass-btn:disabled {
-  opacity: 0.5;
+/* Primary Groww teal CTA button (always white text on #00b386) */
+.btn-primary {
+  background: #00b386;
+  border: 1px solid #009e76;
+  border-radius: 0.5rem;
+  color: #ffffff !important;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 179, 134, 0.25);
+  transition: all 0.15s ease;
+  cursor: pointer;
+}
+.btn-primary:hover:not(:disabled) {
+  background: #009973;
+  box-shadow: 0 4px 12px rgba(0, 179, 134, 0.28);
+}
+.btn-primary:disabled {
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
-.glass-pill-active {
-  background: rgba(56, 189, 248, 0.16);
-  border: 1px solid rgba(56, 189, 248, 0.4);
-  color: #e0f2fe;
+/* Native select option / dropdown / drawer surfaces */
+.glass-option {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+html.dark .glass-option {
+  background-color: #0a101d;
+  color: #f1f5f9;
 }
 
+.glass-dropdown {
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+html.dark .glass-dropdown {
+  background: rgba(10, 16, 29, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(18px);
+}
+
+.glass-drawer {
+  background: #ffffff;
+  border-left: 1px solid var(--border-subtle);
+  box-shadow: -8px 0 32px rgba(15, 23, 42, 0.1);
+}
+html.dark .glass-drawer {
+  background: rgba(7, 11, 20, 0.94);
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(22px);
+}
+
+.brand-badge {
+  color: #ffffff !important;
+}
+
+/* Tip card states (crisp in Light & Dark) */
+.tip-card-active {
+  background: var(--bg-panel);
+  border-color: var(--border-subtle);
+  box-shadow: var(--shadow-panel);
+}
+.tip-card-win {
+  background: #ecfdf5;
+  border-color: #34d399;
+  box-shadow: 0 4px 18px rgba(0, 179, 134, 0.12);
+}
+html.dark .tip-card-win {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(52, 211, 153, 0.55);
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.16);
+}
+.tip-card-loss {
+  background: #fff1f2;
+  border-color: #fda4af;
+  box-shadow: 0 4px 18px rgba(235, 91, 60, 0.1);
+}
+html.dark .tip-card-loss {
+  background: rgba(244, 63, 94, 0.12);
+  border-color: rgba(251, 113, 133, 0.55);
+  box-shadow: 0 0 24px rgba(244, 63, 94, 0.16);
+}
+.tip-box-inner {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+html.dark .tip-box-inner {
+  background: rgba(0, 0, 0, 0.28);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Active tab / pill — Groww teal */
+.glass-pill-active {
+  background: rgba(0,179,134,0.1);
+  border: 1.5px solid rgba(0,179,134,0.4);
+  border-radius: 0.5rem;
+  color: #007a60;
+  font-weight: 600;
+}
+html.dark .glass-pill-active {
+  background: rgba(0,200,150,0.14);
+  border-color: rgba(52,211,153,0.4);
+  color: #34d399;
+}
+
+/* ─── Semantic text colours ──────────────────────────────────────────── */
+.text-up   { color: var(--accent-up); }
+.text-down { color: var(--accent-down); }
+
+/* t-primary / t-secondary / t-muted utility wrappers */
+.t-primary   { color: var(--text-primary); }
+.t-secondary { color: var(--text-secondary); }
+.t-muted     { color: var(--text-muted); }
+
+/* ─── Light-mode overrides for existing white/x Tailwind utilities ───── */
+html:not(.dark) .text-white,
+html:not(.dark) .text-white\/95,
+html:not(.dark) .text-white\/90,
+html:not(.dark) .text-white\/85,
+html:not(.dark) .text-white\/80 { color: #0f172a; }
+
+html:not(.dark) .text-white\/75,
+html:not(.dark) .text-white\/70,
+html:not(.dark) .text-white\/60 { color: #475569; }
+
+html:not(.dark) .text-white\/55,
+html:not(.dark) .text-white\/50,
+html:not(.dark) .text-white\/45,
+html:not(.dark) .text-white\/40,
+html:not(.dark) .text-white\/35 { color: #64748b; }
+
+html:not(.dark) .border-white\/\[0\.08\],
+html:not(.dark) .border-white\/\[0\.07\],
+html:not(.dark) .border-white\/\[0\.06\],
+html:not(.dark) .border-white\/10,
+html:not(.dark) .border-white\/15 { border-color: #e2e8f0; }
+
+html:not(.dark) .bg-white\/5,
+html:not(.dark) .bg-white\/\[0\.03\],
+html:not(.dark) .bg-white\/\[0\.04\],
+html:not(.dark) .bg-black\/25 { background-color: #f4f6f8; }
+
+html:not(.dark) .text-amber-300,
+html:not(.dark) .text-amber-200 { color: #b45309; }
+
+html:not(.dark) .text-emerald-300,
+html:not(.dark) .text-emerald-200 { color: #047857; }
+
+html:not(.dark) .text-rose-300,
+html:not(.dark) .text-rose-200 { color: #be123c; }
+
+html:not(.dark) .text-sky-300,
+html:not(.dark) .text-sky-200 { color: #0369a1; }
+
+/* border-down/40 → lighter for light mode */
+html:not(.dark) .border-down\/40 { border-color: rgba(235,91,60,0.3); }
+html:not(.dark) .bg-down\/10 { background-color: rgba(235,91,60,0.07); }
+html:not(.dark) .border-up\/40 { border-color: rgba(0,179,134,0.3); }
+html:not(.dark) .bg-up\/10 { background-color: rgba(0,179,134,0.07); }
+
+/* ─── Simulated watermark ────────────────────────────────────────────── */
 .watermark {
   position: fixed;
   inset: 0;
@@ -89,28 +288,49 @@ body {
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  font-size: 6rem;
+  font-size: 5.5rem;
   font-weight: 700;
   letter-spacing: 0.25em;
-  color: rgba(248, 113, 113, 0.035);
+  color: rgba(235, 91, 60, 0.03);
   z-index: 40;
 }
 
-/* Subtle custom scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+/* ─── Ticker strip ───────────────────────────────────────────────────── */
+.ticker-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding: 0 1rem;
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ticker-strip::-webkit-scrollbar { display: none; }
+.ticker-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s;
+  font-size: 0.75rem;
+}
+.ticker-item:hover { background: rgba(0,0,0,0.04); }
+html.dark .ticker-item:hover { background: rgba(255,255,255,0.06); }
+.ticker-item.active {
+  background: rgba(0,179,134,0.08);
+  border-radius: 0.5rem;
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
+/* ─── Scrollbar ──────────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(100,116,139,0.22);
   border-radius: 9999px;
 }
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
-}
+::-webkit-scrollbar-thumb:hover { background: rgba(100,116,139,0.38); }

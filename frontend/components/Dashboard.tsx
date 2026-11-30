@@ -23,7 +23,6 @@ import {
   type Candle,
   fetchJson,
   type Freshness,
-  type Health,
   type InstrumentMatch,
   type MarketOverview,
   type NewsPayload,
@@ -52,7 +51,6 @@ type TimeframeKey = (typeof TIMEFRAMES)[number]["key"];
 export default function Dashboard() {
   const [payload, setPayload] = useState<QuotePayload | null>(null);
   const [status, setStatus] = useState<ProviderStatus | null>(null);
-  const [health, setHealth] = useState<Health | null>(null);
   const [watchlists, setWatchlists] = useState<WatchlistSummary[]>([]);
   const [activeWatchlistId, setActiveWatchlistId] = useState<number | null>(null);
   const [newWatchlistName, setNewWatchlistName] = useState("");
@@ -79,9 +77,14 @@ export default function Dashboard() {
   const [activeSetup, setActiveSetup] = useState<TradeSetup | null>(null);
   const [alerts, setAlerts] = useState<AlertsPayload | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [isDark, setIsDark] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    "market" | "tips" | "options" | "paper" | "news" | "all"
-  >("market");
+    "intraday" | "swing" | "fno" | "news" | "all"
+  >("intraday");
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", isDark);
+  }, [isDark]);
   const [toggles, setToggles] = useState({
     ema20: true,
     ema50: false,
@@ -134,18 +137,17 @@ export default function Dashboard() {
   }, []);
 
   const refreshListsAndQuotes = useCallback(async () => {
-    const [quotesRes, providerRes, lifeRes, listsRes, overviewRes, newsRes, alertsRes] =
+    const [quotesRes, providerRes, listsRes, overviewRes, newsRes, alertsRes] =
       await Promise.allSettled([
         fetchJson<QuotePayload>(`${API_URL}/api/quotes`),
         fetchJson<ProviderStatus>(`${API_URL}/api/provider/status`),
-        fetchJson<Health>(`${API_URL}/health`),
         fetchJson<WatchlistSummary[]>(`${API_URL}/api/watchlists`),
         fetchJson<MarketOverview>(`${API_URL}/api/market/overview`),
         fetchJson<NewsPayload>(`${API_URL}/api/news`),
         fetchJson<AlertsPayload>(`${API_URL}/api/alerts`),
       ]);
 
-    const anyOk = [quotesRes, providerRes, lifeRes, listsRes, overviewRes, newsRes, alertsRes].some(
+    const anyOk = [quotesRes, providerRes, listsRes, overviewRes, newsRes, alertsRes].some(
       (r) => r.status === "fulfilled",
     );
     if (!anyOk) {
@@ -160,7 +162,6 @@ export default function Dashboard() {
     setHttpError("");
     if (quotesRes.status === "fulfilled") apply(quotesRes.value);
     if (providerRes.status === "fulfilled") setStatus(providerRes.value);
-    if (lifeRes.status === "fulfilled") setHealth(lifeRes.value);
     if (overviewRes.status === "fulfilled") setOverview(overviewRes.value);
     if (newsRes.status === "fulfilled") setNews(newsRes.value);
     if (alertsRes.status === "fulfilled") setAlerts(alertsRes.value);
@@ -466,85 +467,83 @@ export default function Dashboard() {
   );
 
   return (
-    <main className="min-h-screen text-white/90">
+    <main className="min-h-screen">
       {simulated ? <div className="watermark">SIMULATED</div> : null}
       <header className="glass-header sticky top-0 z-30">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-xs">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 text-xs">
           <div className="flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)]" />
-            <strong className="text-sm font-semibold tracking-wider text-white">TERMINAL</strong>
+            <span className="brand-badge inline-flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-tr from-[#00b386] to-[#5367ff] text-xs font-bold shadow-sm">
+              T
+            </span>
+            <strong className="text-sm font-semibold tracking-tight">Terminal</strong>
           </div>
-          <span
-            className={
-              session?.state === "OPEN" || session?.state === "SPECIAL_SESSION"
-                ? "text-up"
-                : session?.state === "UNKNOWN"
-                  ? "text-down"
-                  : "text-amber-300"
-            }
-          >
-            {session?.label ?? "Session unavailable"}
-          </span>
-          <span className="num text-white/50">{clock} IST</span>
-          {status?.session_state ? (
+
+          <nav className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { key: "intraday", label: "Intraday" },
+                { key: "swing", label: "Short / Long Term" },
+                { key: "fno", label: "F&O & Tips" },
+                { key: "news", label: "News & AI" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
+                  activeTab === tab.key
+                    ? "glass-pill-active"
+                    : "t-secondary hover:bg-black/5 dark:hover:bg-white/5"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             <span
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                status.session_state === "ACTIVE"
-                  ? "border-up/40 bg-up/10 text-up"
-                  : status.session_state === "NOT_CONFIGURED"
-                    ? "border-amber-300/40 bg-amber-400/10 text-amber-300"
-                    : status.session_state === "ERROR"
-                      ? "border-down/40 bg-down/10 text-down"
-                      : "border-white/10 bg-white/5 text-white/55"
+              className={`hidden sm:inline font-medium ${
+                session?.state === "OPEN" || session?.state === "SPECIAL_SESSION"
+                  ? "text-up"
+                  : session?.state === "UNKNOWN"
+                    ? "text-down"
+                    : "text-amber-300"
               }`}
             >
-              {status.session_state}
+              {session?.label ?? "Session unavailable"}
             </span>
-          ) : null}
-          {status?.budget && status.budget.daily_limit > 0 ? (
-            <span className="num hidden rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-white/55 md:inline">
-              Budget {status.budget.daily_used}/{status.budget.daily_limit} ({status.budget.pct_used}
-              %)
-            </span>
-          ) : null}
-          {status?.subscription_caps && status.subscription_caps.dropped_count > 0 ? (
-            <span className="rounded-full border border-amber-300/40 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-300">
-              Capped: {status.subscription_caps.dropped_count} dropped
-            </span>
-          ) : null}
-          {status?.last_error ? (
-            <span className="text-xs text-down">({status.last_error})</span>
-          ) : null}
-          {status?.login_path && !status.connected ? (
-            <a
-              className="glass-pill-active rounded-full px-2.5 py-0.5 text-[11px] font-medium hover:brightness-110"
-              href={`${API_URL}${status.login_path}`}
-            >
-              Log in to Kite
-            </a>
-          ) : null}
-          <span className={socketState === "connected" ? "text-white/45" : "text-amber-300"}>
-            feed {socketState}
-          </span>
-          {httpError ? (
-            <span className="text-down">{httpError}</span>
-          ) : !apiReachable ? (
-            <span className="text-down">API unreachable</span>
-          ) : null}
-          {health && health.database !== "up" ? (
-            <span className="hidden text-amber-300/80 lg:inline">db {health.database}</span>
-          ) : null}
-          <div className="ml-auto flex items-center gap-2">
+            <span className="num hidden t-muted md:inline">{clock} IST</span>
+            {status?.provider === "simulated" || selectedEffective?.freshness === "SIMULATED" ? (
+              <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                SIMULATED
+              </span>
+            ) : status?.session_state ? (
+              <span className="rounded-full border border-up/40 bg-up/10 px-2 py-0.5 text-[10px] font-semibold text-up">
+                {status.session_state}
+              </span>
+            ) : null}
+            {status?.login_path && !status.connected ? (
+              <a
+                className="glass-pill-active rounded-full px-2.5 py-0.5 text-[11px]"
+                href={`${API_URL}${status.login_path}`}
+              >
+                Log in to Kite
+              </a>
+            ) : null}
+            {httpError ? (
+              <span className="text-down">{httpError}</span>
+            ) : !apiReachable ? (
+              <span className="text-down">API unreachable</span>
+            ) : null}
             <button
               type="button"
-              onClick={() => setActiveTab("tips")}
-              className={`rounded-lg px-3 py-1 text-xs font-semibold transition-all ${
-                activeTab === "tips"
-                  ? "border border-sky-400/60 bg-sky-500/25 text-white"
-                  : "border border-sky-400/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
-              }`}
+              onClick={() => setIsDark((d) => !d)}
+              className="glass-btn px-2.5 py-1 text-[11px] font-medium"
+              title="Toggle Light / Dark theme"
             >
-              Tips &amp; Signals
+              {isDark ? "☀ Light" : "🌙 Dark"}
             </button>
             <button
               type="button"
@@ -552,7 +551,7 @@ export default function Dashboard() {
               className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
                 (alerts?.unread_count ?? 0) > 0
                   ? "border border-amber-300/40 bg-amber-400/10 text-amber-300"
-                  : "glass-btn text-white/75"
+                  : "glass-btn"
               }`}
             >
               Alerts ({alerts?.unread_count ?? 0})
@@ -563,109 +562,54 @@ export default function Dashboard() {
 
       <div className="mx-auto max-w-[1440px]">
 
-      {status?.provider === "simulated" || selectedEffective?.freshness === "SIMULATED" ? (
-        <div className="mx-4 mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-4 py-2 text-xs font-medium text-amber-200 backdrop-blur-md">
-          SIMULATED / FIXTURE DATA — NOT LIVE MARKET. Do not treat simulated prices or paper runs as
-          live execution.
-        </div>
-      ) : null}
-
-      {status?.session_state === "NOT_CONFIGURED" ? (
-        <div className="mx-4 mt-3 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs text-amber-200 backdrop-blur-md">
-          Provider NOT_CONFIGURED: no market data API keys are set in .env. Live prices and
-          streaming are disabled.
-        </div>
-      ) : null}
+      {/* Compact single-line Groww-style Index & Sector Ticker Strip */}
+      <section className="glass-panel mx-4 mt-3 flex items-center gap-2 overflow-x-auto px-3 py-2 text-xs">
+        {[...visibleIndices, ...visibleSectors].map((row) => {
+          const isSelected =
+            selectedEffective?.exchange === row.exchange &&
+            selectedEffective?.tradingsymbol === row.tradingsymbol;
+          const numericChange = row.change !== null ? Number(row.change) : null;
+          const changeColor =
+            numericChange === null || numericChange === 0
+              ? "t-muted"
+              : numericChange > 0
+                ? "text-up"
+                : "text-down";
+          return (
+            <button
+              key={`${row.exchange}:${row.tradingsymbol}:${row.label}`}
+              type="button"
+              onClick={() => setSelected(row)}
+              className={`ticker-item ${isSelected ? "active font-semibold" : ""}`}
+            >
+              <span className="font-semibold t-primary">{row.label ?? row.tradingsymbol}</span>
+              <span className="num font-semibold t-primary">{row.last_price ?? "—"}</span>
+              <span className={`num text-[11px] font-medium ${changeColor}`}>
+                {row.change ?? "—"} ({row.change_pct ?? "0"}%)
+              </span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setActiveTab(activeTab === "all" ? "intraday" : "all")}
+          className="glass-btn ml-auto shrink-0 px-2.5 py-1 text-[11px] font-medium"
+        >
+          {activeTab === "all" ? "Simple Tabs" : "Show All"}
+        </button>
+      </section>
 
       {session?.state === "UNKNOWN" ? (
-        <div className="mx-4 mt-3 rounded-xl border border-down/35 bg-down/10 px-4 py-2 text-xs text-down backdrop-blur-md">
+        <div className="mx-4 mt-2 rounded-xl border border-down/35 bg-down/10 px-4 py-2 text-xs text-down">
           Holiday calendar status is UNKNOWN ({session.label}). The terminal will not assume the
           market is open.
         </div>
       ) : null}
 
-      <section className="grid gap-4 p-4 md:grid-cols-3">
-        {visibleIndices.map((row) => (
-          <QuoteCard
-            key={`${row.exchange}:${row.tradingsymbol}`}
-            row={row}
-            selected={
-              selectedEffective?.exchange === row.exchange &&
-              selectedEffective?.tradingsymbol === row.tradingsymbol
-            }
-            onSelect={setSelected}
-          />
-        ))}
-      </section>
+      <div className="mt-3" />
 
-      <section className="flex gap-2.5 overflow-x-auto px-4 pb-4">
-        {visibleSectors.map((row) => {
-          const isSelected =
-            selectedEffective?.exchange === row.exchange &&
-            selectedEffective?.tradingsymbol === row.tradingsymbol;
-          return (
-            <button
-              key={`${row.exchange}:${row.label}`}
-              type="button"
-              onClick={() => setSelected(row)}
-              className={`min-w-44 rounded-xl px-3.5 py-2.5 text-left transition-all ${
-                isSelected
-                  ? "glass-pill-active"
-                  : "glass-card hover:border-white/20 hover:bg-white/[0.08]"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-white/60">{row.label}</span>
-                <FreshnessBadge freshness={row.freshness} />
-              </div>
-              <Price row={row} />
-              <div className="mt-1 text-[10px] text-white/40">
-                {row.value_label === "live" ? "live" : "last known"}
-                {row.exchange_timestamp ? ` · ${stamp(row.exchange_timestamp)} IST` : ""}
-              </div>
-            </button>
-          );
-        })}
-      </section>
-
-      <nav className="mx-4 mb-4 flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-1.5 backdrop-blur-xl">
-        {(
-          [
-            { key: "market", label: "Market & Chart" },
-            { key: "tips", label: "Tips & Signals" },
-            { key: "options", label: "F&O / Options" },
-            { key: "paper", label: "Paper & Risk" },
-            { key: "news", label: "News & AI" },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setActiveTab(tab.key)}
-            className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all ${
-              activeTab === tab.key
-                ? "glass-pill-active shadow-sm"
-                : "text-white/60 hover:bg-white/[0.06] hover:text-white"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => setActiveTab(activeTab === "all" ? "market" : "all")}
-          className={`ml-auto rounded-xl px-3 py-1.5 text-[11px] font-medium transition-all ${
-            activeTab === "all"
-              ? "glass-pill-active"
-              : "text-white/45 hover:bg-white/[0.05] hover:text-white/80"
-          }`}
-        >
-          {activeTab === "all" ? "Tabbed View" : "Show All"}
-        </button>
-      </nav>
-
-      {activeTab === "tips" || activeTab === "all" ? (
-        <div className="px-4 pb-6">
+      {activeTab === "fno" || activeTab === "all" ? (
+        <div className="px-4 pb-4">
           <TipsSection
             selected={selectedEffective}
             quotesPool={allQuotesPool}
@@ -678,8 +622,8 @@ export default function Dashboard() {
         </div>
       ) : null}
 
-      {activeTab === "market" || activeTab === "all" ? (
-      <section className="grid gap-4 px-4 pb-4 lg:grid-cols-[340px_1fr]">
+      {activeTab === "intraday" || activeTab === "all" ? (
+      <section className="grid gap-4 px-4 pb-4 lg:grid-cols-[320px_1fr]">
         <div className="glass-panel overflow-hidden" tabIndex={0} onKeyDown={onWatchKey}>
           <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
             <span className="text-xs font-semibold uppercase tracking-widest text-white/60">
@@ -694,7 +638,7 @@ export default function Dashboard() {
                   className="glass-input px-2.5 py-1 text-xs"
                 >
                   {watchlists.map((item) => (
-                    <option key={item.id} value={item.id} className="bg-[#0a101d]">
+                    <option key={item.id} value={item.id} className="glass-option">
                       {item.name}
                     </option>
                   ))}
@@ -733,8 +677,8 @@ export default function Dashboard() {
               onChange={(event) => setExchange(event.target.value)}
               className="glass-input px-2 py-1.5 text-xs"
             >
-              <option className="bg-[#0a101d]">NSE</option>
-              <option className="bg-[#0a101d]">BSE</option>
+              <option className="glass-option">NSE</option>
+              <option className="glass-option">BSE</option>
             </select>
             <input
               value={symbol}
@@ -742,11 +686,11 @@ export default function Dashboard() {
               placeholder="Search symbol..."
               className="glass-input w-full px-2.5 py-1.5 text-xs uppercase placeholder:text-white/35"
             />
-            <button type="submit" className="glass-btn px-3 py-1 text-xs font-medium">
+            <button type="submit" className="btn-primary px-3 py-1 text-xs">
               Add
             </button>
             {suggestions.length > 0 ? (
-              <ul className="absolute left-3 right-3 top-12 z-20 max-h-48 overflow-y-auto rounded-xl border border-white/15 bg-[#0a101d]/95 text-xs shadow-2xl backdrop-blur-xl">
+              <ul className="glass-dropdown absolute left-3 right-3 top-12 z-20 max-h-48 overflow-y-auto rounded-xl text-xs">
                 {suggestions.map((item) => (
                   <li key={item.id}>
                     <button
@@ -901,12 +845,13 @@ export default function Dashboard() {
             isSimulated={
               status?.provider === "simulated" || selectedEffective?.freshness === "SIMULATED"
             }
+            isDark={isDark}
           />
         </div>
       </section>
       ) : null}
 
-      {activeTab === "market" || activeTab === "all" ? (
+      {activeTab === "intraday" || activeTab === "all" ? (
       <section className="grid gap-4 px-4 pb-6 lg:grid-cols-2">
         <div className="glass-panel p-4">
           <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
@@ -1207,11 +1152,7 @@ export default function Dashboard() {
             </div>
           ) : null}
         </div>
-      </section>
-      ) : null}
 
-      {activeTab === "news" || activeTab === "all" ? (
-      <section className="grid gap-4 px-4 pb-6 lg:grid-cols-2">
         <div className="glass-panel p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
             <div className="flex items-center gap-2">
@@ -1236,7 +1177,7 @@ export default function Dashboard() {
                 type="button"
                 disabled={aiLoading}
                 onClick={() => void runAiSummary()}
-                className="glass-pill-active rounded-lg px-3 py-1 text-xs font-medium transition-all hover:brightness-110"
+                className="btn-primary px-3 py-1 text-xs"
               >
                 {aiLoading ? "Analyzing..." : "Explain facts"}
               </button>
@@ -1289,15 +1230,65 @@ export default function Dashboard() {
       </section>
       ) : null}
 
-      {activeTab === "paper" || activeTab === "all" ? (
-        <Phase45Panels
-          selected={selectedEffective}
-          timeframe={timeframe}
-          onSelectSetup={setActiveSetup}
-        />
+      {activeTab === "swing" || activeTab === "all" ? (
+        <>
+          {activeTab === "swing" ? (
+            <div className="glass-panel mx-4 mb-4 flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="rounded-full bg-[#00b386]/15 px-2.5 py-0.5 text-[11px] font-semibold text-up">
+                  SHORT / LONG TERM
+                </span>
+                <strong className="text-sm font-semibold">
+                  {selectedEffective
+                    ? `${selectedEffective.exchange}:${selectedEffective.tradingsymbol}`
+                    : "NIFTY 50"}
+                </strong>
+                {selectedEffective ? (
+                  <span className="num font-semibold">
+                    {selectedEffective.last_price ?? "—"}{" "}
+                    <span
+                      className={
+                        Number(selectedEffective.change ?? 0) >= 0 ? "text-up" : "text-down"
+                      }
+                    >
+                      ({selectedEffective.change_pct ?? "0"}%)
+                    </span>
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="t-muted mr-1">Horizon chart:</span>
+                {(
+                  [
+                    { key: "1d", label: "Daily (D)" },
+                    { key: "1w", label: "Weekly (W)" },
+                    { key: "1mo", label: "Monthly (M)" },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setTimeframe(item.key);
+                      setActiveTab("intraday");
+                    }}
+                    className="glass-btn px-2.5 py-1 text-[11px] font-medium"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <Phase45Panels
+            selected={selectedEffective}
+            timeframe={timeframe}
+            onSelectSetup={setActiveSetup}
+          />
+        </>
       ) : null}
 
-      {activeTab === "options" || activeTab === "all" ? (
+      {activeTab === "fno" || activeTab === "all" ? (
         <OptionsPanel selected={selectedEffective} />
       ) : null}
 
@@ -1316,49 +1307,7 @@ export default function Dashboard() {
   );
 }
 
-function QuoteCard({
-  row,
-  selected,
-  onSelect,
-}: {
-  row: Quote;
-  selected?: boolean;
-  onSelect: (row: Quote) => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={() => onSelect(row)}
-      className={`rounded-2xl p-4 text-left transition-all ${
-        selected
-          ? "glass-pill-active shadow-[0_8px_32px_rgba(56,189,248,0.12)]"
-          : "glass-panel hover:border-white/20 hover:bg-white/[0.06]"
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold uppercase tracking-widest text-white/60">
-          {row.label ?? row.tradingsymbol}
-        </span>
-        <FreshnessBadge freshness={row.freshness} />
-      </div>
-      <Price row={row} large />
-      <dl className="mt-3 grid grid-cols-4 gap-2 border-t border-white/[0.06] pt-2.5 text-[11px] text-white/50">
-        <Stat label="Open" value={row.open} />
-        <Stat label="High" value={row.high} />
-        <Stat label="Low" value={row.low} />
-        <Stat label="Prev" value={row.prev_close} />
-      </dl>
-      <p className="mt-2 text-[11px] text-white/40">
-        Vol {row.volume ?? "—"} · {row.value_label === "live" ? "live" : "last known"}
-        {row.exchange_timestamp ? ` · ${stamp(row.exchange_timestamp)} IST` : ""}
-        {row.source ? ` · ${row.source}` : ""}
-      </p>
-      {row.reason ? <p className="mt-1 text-xs text-amber-300">{row.reason}</p> : null}
-    </button>
-  );
-}
-
-function Price({ row, large = false }: { row: Quote; large?: boolean }) {
+function Price({ row }: { row: Quote }) {
   const numericChange = row.change !== null ? Number(row.change) : null;
   const color =
     numericChange === null || numericChange === 0
@@ -1370,22 +1319,11 @@ function Price({ row, large = false }: { row: Quote; large?: boolean }) {
     numericChange === null || numericChange === 0 ? "" : numericChange > 0 ? "▲ " : "▼ ";
   return (
     <div className="mt-1.5 flex items-baseline gap-2.5">
-      <div className={`num font-semibold text-white/95 ${large ? "text-2xl" : "text-lg"}`}>
-        {row.last_price ?? "—"}
-      </div>
+      <div className="num text-lg font-semibold text-white/95">{row.last_price ?? "—"}</div>
       <div className={`num text-xs font-medium ${color}`}>
         {arrow}
         {row.change ?? "—"} {row.change_pct ? `(${row.change_pct}%)` : ""}
       </div>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string | null }) {
-  return (
-    <div>
-      <dt className="text-[10px] uppercase tracking-wider text-white/40">{label}</dt>
-      <dd className="num mt-0.5 text-white/85">{value ?? "—"}</dd>
     </div>
   );
 }

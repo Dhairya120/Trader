@@ -35,6 +35,7 @@ type Props = {
   tradingsymbol?: string;
   timeframe?: string;
   isSimulated?: boolean;
+  isDark?: boolean;
 };
 
 export default function PriceChart({
@@ -48,6 +49,7 @@ export default function PriceChart({
   tradingsymbol = "NIFTY 50",
   timeframe = "5m",
   isSimulated = false,
+  isDark = false,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [drawTool, setDrawTool] = useState<DrawingTool>("none");
@@ -196,16 +198,16 @@ export default function PriceChart({
 
     const chart: IChartApi = createChart(node, {
       layout: {
-        background: { color: "transparent" },
-        textColor: "rgba(226, 232, 240, 0.7)",
+        background: { color: isDark ? "#0b101b" : "#ffffff" },
+        textColor: isDark ? "rgba(226, 232, 240, 0.7)" : "#475569",
       },
       grid: {
-        vertLines: { color: "rgba(255, 255, 255, 0.04)" },
-        horzLines: { color: "rgba(255, 255, 255, 0.04)" },
+        vertLines: { color: isDark ? "rgba(255, 255, 255, 0.04)" : "#f1f5f9" },
+        horzLines: { color: isDark ? "rgba(255, 255, 255, 0.04)" : "#f1f5f9" },
       },
-      rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.08)" },
+      rightPriceScale: { borderColor: isDark ? "rgba(255, 255, 255, 0.08)" : "#e2e8f0" },
       timeScale: {
-        borderColor: "rgba(255, 255, 255, 0.08)",
+        borderColor: isDark ? "rgba(255, 255, 255, 0.08)" : "#e2e8f0",
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 4,
@@ -230,18 +232,18 @@ export default function PriceChart({
     const rows = candles.filter((bar) => bar.open && bar.high && bar.low && bar.close);
     let mainSeries: ISeriesApi<"Candlestick"> | ISeriesApi<"Line">;
     if (mode === "line") {
-      const series = chart.addLineSeries({ color: "#d7dee8", lineWidth: 2 });
+      const series = chart.addLineSeries({ color: isDark ? "#38bdf8" : "#00b386", lineWidth: 2 });
       series.setData(
         rows.map((bar) => ({ time: bar.time as UTCTimestamp, value: Number(bar.close) })),
       );
       mainSeries = series;
     } else {
       const series: ISeriesApi<"Candlestick"> = chart.addCandlestickSeries({
-        upColor: "#3dd68c",
-        downColor: "#f07178",
+        upColor: "#00b386",
+        downColor: "#eb5b3c",
         borderVisible: false,
-        wickUpColor: "#3dd68c",
-        wickDownColor: "#f07178",
+        wickUpColor: "#00b386",
+        wickDownColor: "#eb5b3c",
       });
       series.setData(
         rows.map((bar) => ({
@@ -464,7 +466,7 @@ export default function PriceChart({
       }
       chart.remove();
     };
-  }, [candles, mode, overlays, srZones, toggles, activeSetup, drawings, addDrawing, exchange, tradingsymbol, timeframe]);
+  }, [candles, mode, overlays, srZones, toggles, activeSetup, drawings, addDrawing, exchange, tradingsymbol, timeframe, isDark]);
 
   return (
     <div className="relative">
@@ -555,7 +557,13 @@ export default function PriceChart({
       <div className="relative h-[420px] w-full">
         <div ref={ref} className="h-full w-full" />
         {isSimulated ? (
-          <div className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-lg border border-amber-300/40 bg-[#060911]/80 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-amber-300 backdrop-blur-md">
+          <div
+            className={`pointer-events-none absolute bottom-3 left-3 z-10 rounded-lg border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest backdrop-blur-md ${
+              isDark
+                ? "border-amber-300/40 bg-[#060911]/85 text-amber-300"
+                : "border-amber-300 bg-amber-50/95 text-amber-800"
+            }`}
+          >
             SIMULATED / FIXTURE DATA — NOT LIVE MARKET
           </div>
         ) : null}

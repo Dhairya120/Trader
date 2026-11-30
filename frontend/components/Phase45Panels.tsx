@@ -451,8 +451,8 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
               }}
               className="glass-input px-2.5 py-1"
             >
-              <option value="intraday" className="bg-[#0a101d]">Intraday</option>
-              <option value="swing" className="bg-[#0a101d]">Swing</option>
+              <option value="intraday" className="glass-option">Intraday</option>
+              <option value="swing" className="glass-option">Swing</option>
             </select>
             <select
               value={setupType}
@@ -472,7 +472,7 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                       ? " [NOT VERIFIED]"
                       : "";
                 return (
-                  <option key={st} value={st} className="bg-[#0a101d]">
+                  <option key={st} value={st} className="glass-option">
                     {st}
                     {suffix}
                   </option>
@@ -935,9 +935,9 @@ export default function Phase45Panels({ selected, timeframe, onSelectSetup }: Pr
                 onChange={(e) => setCorpType(e.target.value as "split" | "bonus" | "dividend")}
                 className="glass-input px-2 py-1"
               >
-                <option value="split" className="bg-[#0a101d]">split</option>
-                <option value="bonus" className="bg-[#0a101d]">bonus</option>
-                <option value="dividend" className="bg-[#0a101d]">dividend</option>
+                <option value="split" className="glass-option">split</option>
+                <option value="bonus" className="glass-option">bonus</option>
+                <option value="dividend" className="glass-option">dividend</option>
               </select>
               <input
                 type="date"
