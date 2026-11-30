@@ -1,21 +1,27 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { type AnalysisPayload, type Quote } from "../lib/types";
+import { API_URL, type AnalysisPayload, type OptionsAnalyzeResponse, type Quote } from "../lib/types";
 
 export type TrackedTip = {
   id: string;
   exchange: string;
   tradingsymbol: string;
+  contractLabel: string; // e.g. "NIFTY 24000 CE"
+  optionType: "CE" | "PE" | "SPOT";
+  strike?: number;
   direction: "BUY" | "SELL";
-  entry: number;
-  target: number;
+  entryLow: number;
+  entryHigh: number;
+  targets: [number, number, number];
   stopLoss: number;
   createdAtIst: string;
   timeframe: string;
   basis: string;
   isSimulated: boolean;
   status: "ACTIVE" | "TARGET_HIT" | "STOP_HIT";
+  hitTargetIndex?: number; // 1, 2, or 3
+  priceTrail: number[];
   resolvedAtIst?: string;
   resolvedPrice?: number;
 };
@@ -28,18 +34,38 @@ type Props = {
   isSimulated: boolean;
 };
 
-const STORAGE_KEY = "terminal:tracked_tips_v1";
+const STORAGE_KEY = "terminal:tracked_tips_v2";
 
-function nowIstString(): string {
+function nowIstTime(): string {
   return new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
+    hour12: true,
   }).format(new Date());
+}
+
+function strikeStepFor(symbol: string): number {
+  const upper = symbol.toUpperCase();
+  if (upper.includes("BANK") || upper.includes("SENSEX")) return 100;
+  if (upper.includes("NIFTY")) return 50;
+  return 10;
+}
+
+function shortUnderlyingName(symbol: string): string {
+  const upper = symbol.toUpperCase();
+  if (upper === "NIFTY 50") return "NIFTY";
+  if (upper === "NIFTY BANK") return "BANKNIFTY";
+  return upper;
+}
+
+/** Approximate European option delta-adjusted price move for live tracking when no live option feed is connected. */
+function estimateOptionMark(tip: TrackedTip, spotNow: number, baseSpot: number): number {
+  if (tip.optionType === "SPOT" || !tip.strike) return spotNow;
+  const spotDiff = spotNow - baseSpot;
+  const deltaApprox = tip.optionType === "CE" ? 0.52 : -0.48;
+  const midEntry = (tip.entryLow + tip.entryHigh) / 2;
+  return Math.max(1, Number((midEntry + spotDiff * deltaApprox).toFixed(1)));
 }
 
 export default function TipsSection({
@@ -50,9 +76,10 @@ export default function TipsSection({
   isSimulated,
 }: Props) {
   const [tips, setTips] = useState<TrackedTip[]>([]);
+  const [tipMode, setTipMode] = useState<"FNO" | "SPOT">("FNO");
+  const [loading, setLoading] = useState(false);
   const [tipError, setTipError] = useState("");
 
-  // Load saved tips
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -65,7 +92,6 @@ export default function TipsSection({
     }
   }, []);
 
-  // Persist tips
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(tips));
@@ -74,7 +100,7 @@ export default function TipsSection({
     }
   }, [tips]);
 
-  // Monitor live/simulated price ticks and automatically mark GREEN (TARGET_HIT) or RED (STOP_HIT)
+  // Monitor price updates and update priceTrail + GREEN (TARGET_HIT) / RED (STOP_HIT)
   useEffect(() => {
     if (quotesPool.length === 0) return;
     setTips((prev) => {
@@ -84,101 +110,177 @@ export default function TipsSection({
         const match = quotesPool.find(
           (q) => q.exchange === tip.exchange && q.tradingsymbol === tip.tradingsymbol,
         );
-        const livePx = match?.last_price ? Number(match.last_price) : NaN;
-        if (!Number.isFinite(livePx) || livePx <= 0) return tip;
+        const spotPx = match?.last_price ? Number(match.last_price) : NaN;
+        if (!Number.isFinite(spotPx) || spotPx <= 0) return tip;
 
+        const baseSpot = tip.strike ?? spotPx;
+        const currentMark =
+          tip.optionType === "SPOT" ? spotPx : estimateOptionMark(tip, spotPx, baseSpot);
+
+        const lastTrail = tip.priceTrail[tip.priceTrail.length - 1];
+        const nextTrail =
+          lastTrail !== currentMark ? [...tip.priceTrail, currentMark].slice(-8) : tip.priceTrail;
+        if (nextTrail !== tip.priceTrail) changed = true;
+
+        const [t1, t2, t3] = tip.targets;
         if (tip.direction === "BUY") {
-          if (livePx >= tip.target) {
+          if (currentMark >= t1) {
             changed = true;
+            const hitIdx = currentMark >= t3 ? 3 : currentMark >= t2 ? 2 : 1;
             return {
               ...tip,
+              priceTrail: nextTrail,
               status: "TARGET_HIT" as const,
-              resolvedAtIst: nowIstString(),
-              resolvedPrice: livePx,
+              hitTargetIndex: hitIdx,
+              resolvedAtIst: nowIstTime(),
+              resolvedPrice: currentMark,
             };
           }
-          if (livePx <= tip.stopLoss) {
+          if (currentMark <= tip.stopLoss) {
             changed = true;
             return {
               ...tip,
+              priceTrail: nextTrail,
               status: "STOP_HIT" as const,
-              resolvedAtIst: nowIstString(),
-              resolvedPrice: livePx,
+              resolvedAtIst: nowIstTime(),
+              resolvedPrice: currentMark,
             };
           }
         } else {
-          if (livePx <= tip.target) {
+          if (currentMark <= t1) {
             changed = true;
+            const hitIdx = currentMark <= t3 ? 3 : currentMark <= t2 ? 2 : 1;
             return {
               ...tip,
+              priceTrail: nextTrail,
               status: "TARGET_HIT" as const,
-              resolvedAtIst: nowIstString(),
-              resolvedPrice: livePx,
+              hitTargetIndex: hitIdx,
+              resolvedAtIst: nowIstTime(),
+              resolvedPrice: currentMark,
             };
           }
-          if (livePx >= tip.stopLoss) {
+          if (currentMark >= tip.stopLoss) {
             changed = true;
             return {
               ...tip,
+              priceTrail: nextTrail,
               status: "STOP_HIT" as const,
-              resolvedAtIst: nowIstString(),
-              resolvedPrice: livePx,
+              resolvedAtIst: nowIstTime(),
+              resolvedPrice: currentMark,
             };
           }
         }
-        return tip;
+        return nextTrail !== tip.priceTrail ? { ...tip, priceTrail: nextTrail } : tip;
       });
       return changed ? next : prev;
     });
   }, [quotesPool]);
 
-  const generateTip = () => {
+  const generateTip = async () => {
     setTipError("");
     if (!selected || !selected.last_price || Number(selected.last_price) <= 0) {
       setTipError("Select an instrument with a valid price first.");
       return;
     }
 
-    const entry = Number(selected.last_price);
-    const atrRaw = Number(analysis?.indicators?.atr_14?.value ?? 0);
-    const step = Number.isFinite(atrRaw) && atrRaw > 0 ? atrRaw : Math.max(entry * 0.004, 1);
+    setLoading(true);
+    try {
+      const spot = Number(selected.last_price);
+      const trend = analysis?.structure?.trend ?? "sideways";
+      const rsiVal = Number(analysis?.indicators?.rsi_14?.value ?? 50);
+      const atrRaw = Number(analysis?.indicators?.atr_14?.value ?? 0);
+      const atr = Number.isFinite(atrRaw) && atrRaw > 0 ? atrRaw : Math.max(spot * 0.004, 1);
 
-    const trend = analysis?.structure?.trend ?? "sideways";
-    const rsiVal = Number(analysis?.indicators?.rsi_14?.value ?? 50);
-    const direction: "BUY" | "SELL" =
-      trend === "downtrend" || (trend === "sideways" && rsiVal > 55) ? "SELL" : "BUY";
+      if (tipMode === "FNO") {
+        const optType: "CE" | "PE" =
+          trend === "downtrend" || (trend === "sideways" && rsiVal > 55) ? "PE" : "CE";
+        const step = strikeStepFor(selected.tradingsymbol);
+        const strike = Math.round(spot / step) * step;
 
-    // Use nearest support/resistance if available, otherwise ATR-scaled 1:2 R:R
-    const stopDist = Number((step * 1.2).toFixed(2));
-    const targetDist = Number((step * 2.4).toFixed(2));
+        let fairPrem = Math.max(30, Math.round(spot * 0.0045));
+        try {
+          const res = await fetch(`${API_URL}/api/options/analyze`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              spot,
+              strike,
+              days_to_expiry: 4,
+              option_type: optType,
+              volatility: 0.14,
+            }),
+          });
+          if (res.ok) {
+            const body = (await res.json()) as OptionsAnalyzeResponse;
+            if (body.greeks?.price > 5) {
+              fairPrem = Math.round(body.greeks.price);
+            }
+          }
+        } catch {
+          // Fall back to baseline estimate if backend temporarily unreachable
+        }
 
-    const stopLoss =
-      direction === "BUY"
-        ? Number((entry - stopDist).toFixed(2))
-        : Number((entry + stopDist).toFixed(2));
-    const target =
-      direction === "BUY"
-        ? Number((entry + targetDist).toFixed(2))
-        : Number((entry - targetDist).toFixed(2));
+        const entryLow = Math.max(10, fairPrem - 2);
+        const entryHigh = entryLow + 5;
+        const t1 = Math.round(entryHigh * 1.12);
+        const t2 = Math.round(entryHigh * 1.25);
+        const t3 = Math.round(entryHigh * 1.45);
+        const sl = Math.max(5, Math.round(entryLow * 0.65));
 
-    const basis = `Trend: ${trend} · RSI(14): ${Number.isFinite(rsiVal) ? rsiVal.toFixed(1) : "—"} · ATR(14): ${step.toFixed(2)}`;
+        const newTip: TrackedTip = {
+          id: `tip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          exchange: selected.exchange,
+          tradingsymbol: selected.tradingsymbol,
+          contractLabel: `${shortUnderlyingName(selected.tradingsymbol)} ${strike} ${optType}`,
+          optionType: optType,
+          strike,
+          direction: "BUY",
+          entryLow,
+          entryHigh,
+          targets: [t1, t2, t3],
+          stopLoss: sl,
+          createdAtIst: nowIstTime(),
+          timeframe,
+          basis: `${trend} · RSI ${Number.isFinite(rsiVal) ? rsiVal.toFixed(1) : "—"} · BSM 4d`,
+          isSimulated,
+          status: "ACTIVE",
+          priceTrail: [entryLow],
+        };
+        setTips((prev) => [newTip, ...prev].slice(0, 24));
+      } else {
+        const direction: "BUY" | "SELL" =
+          trend === "downtrend" || (trend === "sideways" && rsiVal > 55) ? "SELL" : "BUY";
+        const sign = direction === "BUY" ? 1 : -1;
+        const entryLow = Number(spot.toFixed(2));
+        const entryHigh = Number((spot + sign * atr * 0.15).toFixed(2));
+        const t1 = Number((spot + sign * atr * 1.2).toFixed(2));
+        const t2 = Number((spot + sign * atr * 2.0).toFixed(2));
+        const t3 = Number((spot + sign * atr * 3.0).toFixed(2));
+        const sl = Number((spot - sign * atr * 1.1).toFixed(2));
 
-    const newTip: TrackedTip = {
-      id: `tip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      exchange: selected.exchange,
-      tradingsymbol: selected.tradingsymbol,
-      direction,
-      entry,
-      target,
-      stopLoss,
-      createdAtIst: nowIstString(),
-      timeframe,
-      basis,
-      isSimulated,
-      status: "ACTIVE",
-    };
-
-    setTips((prev) => [newTip, ...prev].slice(0, 24));
+        const newTip: TrackedTip = {
+          id: `tip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          exchange: selected.exchange,
+          tradingsymbol: selected.tradingsymbol,
+          contractLabel: `${shortUnderlyingName(selected.tradingsymbol)} ${direction}`,
+          optionType: "SPOT",
+          direction,
+          entryLow,
+          entryHigh,
+          targets: [t1, t2, t3],
+          stopLoss: sl,
+          createdAtIst: nowIstTime(),
+          timeframe,
+          basis: `${trend} · RSI ${Number.isFinite(rsiVal) ? rsiVal.toFixed(1) : "—"} · ATR ${atr.toFixed(1)}`,
+          isSimulated,
+          status: "ACTIVE",
+          priceTrail: [entryLow],
+        };
+        setTips((prev) => [newTip, ...prev].slice(0, 24));
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   const removeTip = (id: string) => {
@@ -197,22 +299,42 @@ export default function TipsSection({
     <section className="glass-panel p-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-sm font-semibold tracking-wide text-white">
-              Live Tip Tracker &amp; Levels
+              F&amp;O &amp; Intraday Tips Feed
             </h2>
             <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] text-white/60">
               {activeCount} Active · {hits} Target Hit · {misses} Stop Hit
             </span>
           </div>
           <p className="mt-1 text-xs text-white/50">
-            Click <strong>Get Tip</strong> to generate Entry, Target &amp; Stop-Loss from current
-            market structure. Cards automatically turn <span className="text-emerald-300">Green</span>{" "}
-            if Target hits or <span className="text-rose-300">Red</span> if Stop-Loss hits.
+            Click <strong>+ Get Tip</strong> for a CE/PE or Spot call with Entry range, 3 Targets
+            &amp; Stop-Loss. Turns <span className="text-emerald-300">Green</span> when Target hits
+            and <span className="text-rose-300">Red</span> when SL hits.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-xl border border-white/10 bg-white/[0.03] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setTipMode("FNO")}
+              className={`rounded-lg px-2.5 py-1 font-medium transition-all ${
+                tipMode === "FNO" ? "glass-pill-active" : "text-white/55 hover:text-white"
+              }`}
+            >
+              F&amp;O (CE/PE)
+            </button>
+            <button
+              type="button"
+              onClick={() => setTipMode("SPOT")}
+              className={`rounded-lg px-2.5 py-1 font-medium transition-all ${
+                tipMode === "SPOT" ? "glass-pill-active" : "text-white/55 hover:text-white"
+              }`}
+            >
+              Spot / Stock
+            </button>
+          </div>
           {hits + misses > 0 ? (
             <button
               type="button"
@@ -224,10 +346,11 @@ export default function TipsSection({
           ) : null}
           <button
             type="button"
-            onClick={generateTip}
-            className="rounded-xl border border-sky-400/50 bg-gradient-to-r from-sky-500/25 to-emerald-500/20 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-sky-500/10 transition-all hover:border-sky-300 hover:brightness-110"
+            disabled={loading}
+            onClick={() => void generateTip()}
+            className="rounded-xl border border-sky-400/50 bg-gradient-to-r from-sky-500/25 to-emerald-500/20 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-sky-500/10 transition-all hover:border-sky-300 hover:brightness-110 disabled:opacity-50"
           >
-            + Get Tip ({selected?.tradingsymbol ?? "Select Symbol"})
+            {loading ? "Generating..." : `+ Get Tip (${shortUnderlyingName(selected?.tradingsymbol ?? "NIFTY 50")})`}
           </button>
         </div>
       </div>
@@ -238,8 +361,7 @@ export default function TipsSection({
         <div className="glass-card mt-4 p-8 text-center">
           <div className="text-sm font-medium text-white/80">No tips generated yet</div>
           <p className="mt-1 text-xs text-white/45">
-            Click <strong>+ Get Tip</strong> above to generate a tracked call with time, entry,
-            target, and stop-loss.
+            Click <strong>+ Get Tip</strong> above to generate an F&amp;O CE/PE or Spot call card.
           </p>
         </div>
       ) : (
@@ -247,9 +369,9 @@ export default function TipsSection({
           {tips.map((tip) => {
             const cardTone =
               tip.status === "TARGET_HIT"
-                ? "border-emerald-400/60 bg-emerald-500/15 shadow-[0_0_24px_rgba(16,185,129,0.16)]"
+                ? "border-emerald-400/60 bg-emerald-500/15 shadow-[0_0_24px_rgba(16,185,129,0.18)]"
                 : tip.status === "STOP_HIT"
-                  ? "border-rose-400/60 bg-rose-500/15 shadow-[0_0_24px_rgba(244,63,94,0.16)]"
+                  ? "border-rose-400/60 bg-rose-500/15 shadow-[0_0_24px_rgba(244,63,94,0.18)]"
                   : "border-white/10 bg-white/[0.04]";
 
             const badgeTone =
@@ -261,40 +383,24 @@ export default function TipsSection({
 
             const statusLabel =
               tip.status === "TARGET_HIT"
-                ? "TARGET HIT"
+                ? `TARGET ${tip.hitTargetIndex ?? 1} HIT`
                 : tip.status === "STOP_HIT"
-                  ? "STOP HIT (WRONG)"
+                  ? "SL HIT (WRONG)"
                   : "WATCHING";
-
-            const liveMatch = quotesPool.find(
-              (q) => q.exchange === tip.exchange && q.tradingsymbol === tip.tradingsymbol,
-            );
 
             return (
               <div
                 key={tip.id}
                 className={`rounded-2xl border p-4 backdrop-blur-md transition-all ${cardTone}`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-white">
-                        {tip.exchange}:{tip.tradingsymbol}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          tip.direction === "BUY"
-                            ? "bg-emerald-400/20 text-emerald-300"
-                            : "bg-rose-400/20 text-rose-300"
-                        }`}
-                      >
-                        {tip.direction}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-white/50">
-                      {tip.createdAtIst} IST · {tip.timeframe}
-                      {tip.isSimulated ? " · SIMULATED" : ""}
-                    </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300">
+                    <span>#{tip.timeframe.toUpperCase()}</span>
+                    {tip.isSimulated ? (
+                      <span className="text-amber-300">#SIMULATED</span>
+                    ) : (
+                      <span className="text-emerald-300">#LIVE</span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badgeTone}`}>
@@ -311,36 +417,40 @@ export default function TipsSection({
                   </div>
                 </div>
 
-                <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-white/[0.07] bg-black/25 p-2.5 text-xs">
-                  <div>
-                    <div className="text-[10px] uppercase tracking-wider text-white/45">Entry</div>
-                    <div className="num mt-0.5 font-semibold text-white">{tip.entry}</div>
+                <div className="mt-2.5 space-y-1.5 rounded-xl border border-white/[0.07] bg-black/25 p-3 font-mono">
+                  <div className="text-sm font-bold tracking-wide text-white">
+                    {tip.contractLabel} FROM {tip.entryLow}
+                    {"//"}
+                    {tip.entryHigh}
                   </div>
-                  <div>
-                    <div className="text-[10px] uppercase tracking-wider text-emerald-300/75">
-                      Target
-                    </div>
-                    <div className="num mt-0.5 font-semibold text-emerald-300">{tip.target}</div>
+                  <div className="text-xs font-semibold text-emerald-300">
+                    TARGET - {tip.targets.join("  ")}
                   </div>
-                  <div>
-                    <div className="text-[10px] uppercase tracking-wider text-rose-300/75">
-                      Stop-Loss
-                    </div>
-                    <div className="num mt-0.5 font-semibold text-rose-300">{tip.stopLoss}</div>
+                  <div className="text-xs font-semibold text-rose-300">
+                    SL - {tip.stopLoss}
                   </div>
                 </div>
 
-                <div className="mt-2.5 flex items-center justify-between text-[11px] text-white/55">
-                  <span className="truncate">{tip.basis}</span>
-                  {liveMatch?.last_price ? (
-                    <span className="num ml-2 shrink-0 text-white/80">
-                      Now: {liveMatch.last_price}
-                    </span>
-                  ) : null}
+                {tip.priceTrail.length > 0 ? (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1">
+                    {tip.priceTrail.map((px, idx) => (
+                      <span
+                        key={`${tip.id}-px-${idx}`}
+                        className="num rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-white/80"
+                      >
+                        {px}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div className="mt-2.5 flex items-center justify-between text-[11px] text-white/50">
+                  <span>{tip.basis}</span>
+                  <span className="shrink-0">{tip.createdAtIst} IST</span>
                 </div>
 
                 {tip.resolvedAtIst ? (
-                  <div className="mt-1.5 text-[10px] text-white/60">
+                  <div className="mt-1 text-[10px] font-medium text-white/70">
                     Resolved at {tip.resolvedAtIst} IST @ {tip.resolvedPrice}
                   </div>
                 ) : null}
@@ -351,10 +461,9 @@ export default function TipsSection({
       )}
 
       <p className="mt-4 text-[11px] text-white/40">
-        Disclaimer: Technical analysis levels for research &amp; simulation only — not investment
-        advice or guaranteed returns.
+        Disclaimer: Mathematical BSM/indicator levels for research &amp; simulation only — not
+        SEBI-registered investment advice or guaranteed accuracy.
       </p>
     </section>
   );
 }
-
