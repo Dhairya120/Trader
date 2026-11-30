@@ -1,29 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { API_URL, type AnalysisPayload, type OptionsAnalyzeResponse, type Quote } from "../lib/types";
+import {
+  API_URL,
+  type AnalysisPayload,
+  type Quote,
+  type TipScanResponse,
+  type TipVerificationResponse,
+  type VerifiedTipPayload,
+} from "../lib/types";
 
-export type TrackedTip = {
+export type TrackedTip = VerifiedTipPayload & {
   id: string;
-  exchange: string;
-  tradingsymbol: string;
-  contractLabel: string; // e.g. "NIFTY 24000 CE"
-  optionType: "CE" | "PE" | "SPOT";
-  strike?: number;
-  direction: "BUY" | "SELL";
-  entryLow: number;
-  entryHigh: number;
-  targets: [number, number, number];
-  stopLoss: number;
-  createdAtIst: string;
-  timeframe: string;
-  basis: string;
-  isSimulated: boolean;
   status: "ACTIVE" | "TARGET_HIT" | "STOP_HIT";
   hitTargetIndex?: number; // 1, 2, or 3
   priceTrail: number[];
   resolvedAtIst?: string;
   resolvedPrice?: number;
+  isPractice?: boolean;
 };
 
 type Props = {
@@ -36,6 +30,13 @@ type Props = {
 
 const STORAGE_KEY = "terminal:tracked_tips_v2";
 
+const INDEX_TARGETS = [
+  { key: "SCAN_ALL", exchange: "ALL", tradingsymbol: "ALL", label: "All 3 (NIFTY / BANK / SENSEX)" },
+  { key: "NSE:NIFTY 50", exchange: "NSE", tradingsymbol: "NIFTY 50", label: "NIFTY 50" },
+  { key: "NSE:NIFTY BANK", exchange: "NSE", tradingsymbol: "NIFTY BANK", label: "NIFTY BANK" },
+  { key: "BSE:SENSEX", exchange: "BSE", tradingsymbol: "SENSEX", label: "SENSEX" },
+] as const;
+
 function nowIstTime(): string {
   return new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
@@ -43,20 +44,6 @@ function nowIstTime(): string {
     minute: "2-digit",
     hour12: true,
   }).format(new Date());
-}
-
-function strikeStepFor(symbol: string): number {
-  const upper = symbol.toUpperCase();
-  if (upper.includes("BANK") || upper.includes("SENSEX")) return 100;
-  if (upper.includes("NIFTY")) return 50;
-  return 10;
-}
-
-function shortUnderlyingName(symbol: string): string {
-  const upper = symbol.toUpperCase();
-  if (upper === "NIFTY 50") return "NIFTY";
-  if (upper === "NIFTY BANK") return "BANKNIFTY";
-  return upper;
 }
 
 /** Approximate European option delta-adjusted price move for live tracking when no live option feed is connected. */
@@ -77,6 +64,9 @@ export default function TipsSection({
 }: Props) {
   const [tips, setTips] = useState<TrackedTip[]>([]);
   const [tipMode, setTipMode] = useState<"FNO" | "SPOT">("FNO");
+  const [targetKey, setTargetKey] = useState<string>("SCAN_ALL");
+  const [allowPractice, setAllowPractice] = useState(false);
+  const [reports, setReports] = useState<TipVerificationResponse[]>([]);
   const [loading, setLoading] = useState(false);
   const [tipError, setTipError] = useState("");
 
@@ -100,7 +90,7 @@ export default function TipsSection({
     }
   }, [tips]);
 
-  // Monitor price updates and update priceTrail + GREEN (TARGET_HIT) / RED (STOP_HIT)
+  // Monitor live/updated quotes and update priceTrail + GREEN (TARGET_HIT) / RED (STOP_HIT)
   useEffect(() => {
     if (quotesPool.length === 0) return;
     setTips((prev) => {
@@ -176,108 +166,76 @@ export default function TipsSection({
     });
   }, [quotesPool]);
 
-  const generateTip = async () => {
-    setTipError("");
-    if (!selected || !selected.last_price || Number(selected.last_price) <= 0) {
-      setTipError("Select an instrument with a valid price first.");
-      return;
-    }
+  const selectedCustomKey =
+    selected &&
+    !INDEX_TARGETS.some(
+      (idx) => idx.exchange === selected.exchange && idx.tradingsymbol === selected.tradingsymbol,
+    )
+      ? `${selected.exchange}:${selected.tradingsymbol}`
+      : null;
 
+  const verifyAndGetTips = async () => {
+    setTipError("");
     setLoading(true);
     try {
-      const spot = Number(selected.last_price);
-      const trend = analysis?.structure?.trend ?? "sideways";
-      const rsiVal = Number(analysis?.indicators?.rsi_14?.value ?? 50);
-      const atrRaw = Number(analysis?.indicators?.atr_14?.value ?? 0);
-      const atr = Number.isFinite(atrRaw) && atrRaw > 0 ? atrRaw : Math.max(spot * 0.004, 1);
-
-      if (tipMode === "FNO") {
-        const optType: "CE" | "PE" =
-          trend === "downtrend" || (trend === "sideways" && rsiVal > 55) ? "PE" : "CE";
-        const step = strikeStepFor(selected.tradingsymbol);
-        const strike = Math.round(spot / step) * step;
-
-        let fairPrem = Math.max(30, Math.round(spot * 0.0045));
-        try {
-          const res = await fetch(`${API_URL}/api/options/analyze`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              spot,
-              strike,
-              days_to_expiry: 4,
-              option_type: optType,
-              volatility: 0.14,
-            }),
-          });
-          if (res.ok) {
-            const body = (await res.json()) as OptionsAnalyzeResponse;
-            if (body.greeks?.price > 5) {
-              fairPrem = Math.round(body.greeks.price);
-            }
-          }
-        } catch {
-          // Fall back to baseline estimate if backend temporarily unreachable
+      let nextReports: TipVerificationResponse[] = [];
+      if (targetKey === "SCAN_ALL") {
+        const res = await fetch(`${API_URL}/api/tips/scan-indices`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            timeframe,
+            mode: tipMode,
+            allow_simulated: allowPractice,
+          }),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
+          setTipError(errBody.detail ?? `Verification failed (HTTP ${res.status})`);
+          return;
         }
-
-        const entryLow = Math.max(10, fairPrem - 2);
-        const entryHigh = entryLow + 5;
-        const t1 = Math.round(entryHigh * 1.12);
-        const t2 = Math.round(entryHigh * 1.25);
-        const t3 = Math.round(entryHigh * 1.45);
-        const sl = Math.max(5, Math.round(entryLow * 0.65));
-
-        const newTip: TrackedTip = {
-          id: `tip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          exchange: selected.exchange,
-          tradingsymbol: selected.tradingsymbol,
-          contractLabel: `${shortUnderlyingName(selected.tradingsymbol)} ${strike} ${optType}`,
-          optionType: optType,
-          strike,
-          direction: "BUY",
-          entryLow,
-          entryHigh,
-          targets: [t1, t2, t3],
-          stopLoss: sl,
-          createdAtIst: nowIstTime(),
-          timeframe,
-          basis: `${trend} · RSI ${Number.isFinite(rsiVal) ? rsiVal.toFixed(1) : "—"} · BSM 4d`,
-          isSimulated,
-          status: "ACTIVE",
-          priceTrail: [entryLow],
-        };
-        setTips((prev) => [newTip, ...prev].slice(0, 24));
+        const scan = (await res.json()) as TipScanResponse;
+        nextReports = scan.results;
       } else {
-        const direction: "BUY" | "SELL" =
-          trend === "downtrend" || (trend === "sideways" && rsiVal > 55) ? "SELL" : "BUY";
-        const sign = direction === "BUY" ? 1 : -1;
-        const entryLow = Number(spot.toFixed(2));
-        const entryHigh = Number((spot + sign * atr * 0.15).toFixed(2));
-        const t1 = Number((spot + sign * atr * 1.2).toFixed(2));
-        const t2 = Number((spot + sign * atr * 2.0).toFixed(2));
-        const t3 = Number((spot + sign * atr * 3.0).toFixed(2));
-        const sl = Number((spot - sign * atr * 1.1).toFixed(2));
-
-        const newTip: TrackedTip = {
-          id: `tip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          exchange: selected.exchange,
-          tradingsymbol: selected.tradingsymbol,
-          contractLabel: `${shortUnderlyingName(selected.tradingsymbol)} ${direction}`,
-          optionType: "SPOT",
-          direction,
-          entryLow,
-          entryHigh,
-          targets: [t1, t2, t3],
-          stopLoss: sl,
-          createdAtIst: nowIstTime(),
-          timeframe,
-          basis: `${trend} · RSI ${Number.isFinite(rsiVal) ? rsiVal.toFixed(1) : "—"} · ATR ${atr.toFixed(1)}`,
-          isSimulated,
-          status: "ACTIVE",
-          priceTrail: [entryLow],
-        };
-        setTips((prev) => [newTip, ...prev].slice(0, 24));
+        const [ex, ...symParts] = targetKey.split(":");
+        const sym = symParts.join(":");
+        const res = await fetch(`${API_URL}/api/tips/verify`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            exchange: ex || selected?.exchange || "NSE",
+            tradingsymbol: sym || selected?.tradingsymbol || "NIFTY 50",
+            timeframe,
+            mode: tipMode,
+            allow_simulated: allowPractice,
+          }),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
+          setTipError(errBody.detail ?? `Verification failed (HTTP ${res.status})`);
+          return;
+        }
+        const single = (await res.json()) as TipVerificationResponse;
+        nextReports = [single];
       }
+
+      setReports(nextReports);
+
+      const passedTips: TrackedTip[] = nextReports
+        .filter((rep): rep is TipVerificationResponse & { tip: VerifiedTipPayload } => rep.tip !== null)
+        .map((rep) => ({
+          ...rep.tip,
+          id: `tip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          status: "ACTIVE" as const,
+          priceTrail: [rep.tip.entryLow],
+          isPractice: rep.is_practice,
+        }));
+
+      if (passedTips.length > 0) {
+        setTips((prev) => [...passedTips, ...prev].slice(0, 24));
+      }
+    } catch (err) {
+      setTipError(err instanceof Error ? err.message : "Could not reach backend verification engine.");
     } finally {
       setLoading(false);
     }
@@ -294,6 +252,10 @@ export default function TipsSection({
   const hits = tips.filter((t) => t.status === "TARGET_HIT").length;
   const misses = tips.filter((t) => t.status === "STOP_HIT").length;
   const activeCount = tips.filter((t) => t.status === "ACTIVE").length;
+  const actionLabel =
+    targetKey === "SCAN_ALL"
+      ? "Verify All 3 (NIFTY / BANK / SENSEX)"
+      : `Verify & Get Tip (${targetKey.split(":")[1] ?? targetKey})`;
 
   return (
     <section className="glass-panel p-5">
@@ -301,16 +263,19 @@ export default function TipsSection({
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-sm font-semibold tracking-wide text-white">
-              F&amp;O &amp; Intraday Tips Feed
+              Verified F&amp;O &amp; Index Tips
             </h2>
+            <span className="rounded-full border border-up/40 bg-up/10 px-2.5 py-0.5 text-[10px] font-semibold text-up">
+              8-GATE STRICT VERIFICATION
+            </span>
             <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] text-white/60">
               {activeCount} Active · {hits} Target Hit · {misses} Stop Hit
             </span>
           </div>
           <p className="mt-1 text-xs text-white/50">
-            Click <strong>+ Get Tip</strong> for a CE/PE or Spot call with Entry range, 3 Targets
-            &amp; Stop-Loss. Turns <span className="text-emerald-300">Green</span> when Target hits
-            and <span className="text-rose-300">Red</span> when SL hits.
+            Verifies <strong>NIFTY 50</strong>, <strong>NIFTY BANK</strong> &amp;{" "}
+            <strong>SENSEX</strong> across 8 checks (Live Data, Session, Trend + Higher-TF, ADX &ge;
+            20, 4/5 Indicator Alignment, Catalysts &amp; R:R). Refuses to issue a tip when unsafe.
           </p>
         </div>
 
@@ -332,7 +297,7 @@ export default function TipsSection({
                 tipMode === "SPOT" ? "glass-pill-active" : "text-white/55 hover:text-white"
               }`}
             >
-              Spot / Stock
+              Spot / Index
             </button>
           </div>
           {hits + misses > 0 ? (
@@ -347,21 +312,114 @@ export default function TipsSection({
           <button
             type="button"
             disabled={loading}
-            onClick={() => void generateTip()}
+            onClick={() => void verifyAndGetTips()}
             className="btn-primary px-4 py-2 text-xs"
           >
-            {loading ? "Generating..." : `+ Get Tip (${shortUnderlyingName(selected?.tradingsymbol ?? "NIFTY 50")})`}
+            {loading ? "Verifying market..." : actionLabel}
           </button>
         </div>
       </div>
 
+      {/* Index / Symbol Target Picker + Practice Toggle */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {INDEX_TARGETS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setTargetKey(item.key)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+                targetKey === item.key ? "glass-pill-active" : "glass-btn"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+          {selectedCustomKey ? (
+            <button
+              type="button"
+              onClick={() => setTargetKey(selectedCustomKey)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+                targetKey === selectedCustomKey ? "glass-pill-active" : "glass-btn"
+              }`}
+            >
+              Chart: {selected?.tradingsymbol}
+            </button>
+          ) : null}
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-white/55">
+          <input
+            type="checkbox"
+            checked={allowPractice}
+            onChange={(e) => setAllowPractice(e.target.checked)}
+            className="rounded border-slate-300 text-[#00b386] focus:ring-[#00b386]"
+          />
+          <span>
+            Practice mode (allows simulated feed; trend &amp; ADX gates still enforced)
+          </span>
+        </label>
+      </div>
+
+      {isSimulated && !allowPractice ? (
+        <div className="mt-3 rounded-xl border border-amber-300/40 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-300">
+          Feed is currently <strong>SIMULATED</strong> ({analysis?.freshness ?? "OFFLINE"}). Strict
+          verification will rightly block real-money calls until live market data is connected.
+        </div>
+      ) : null}
+
       {tipError ? <p className="mt-3 text-xs text-down">{tipError}</p> : null}
 
+      {/* Latest Verification Checklists (shows PASS/FAIL reasons transparently) */}
+      {reports.length > 0 ? (
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          {reports.map((rep) => {
+            const isNoCall = rep.verdict === "NO_CALL";
+            return (
+              <div
+                key={`rep-${rep.exchange}:${rep.tradingsymbol}`}
+                className={`rounded-xl border p-3.5 text-xs ${
+                  isNoCall
+                    ? "border-amber-300/40 bg-amber-400/10"
+                    : "border-emerald-400/40 bg-emerald-500/10"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-sm font-semibold">{rep.short_name}</strong>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      isNoCall
+                        ? "border-down/40 bg-down/10 text-down"
+                        : "border-up/40 bg-up/10 text-up"
+                    }`}
+                  >
+                    {isNoCall ? "NO TIP (PROTECTED)" : rep.verdict.replace("_", " ")}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-[11px] font-medium text-white/75">{rep.summary}</p>
+                <ul className="mt-2 space-y-1 text-[11px]">
+                  {rep.checks.map((chk) => (
+                    <li key={chk.id} className="flex items-start justify-between gap-2">
+                      <span className={chk.passed ? "text-up font-medium" : "text-down font-medium"}>
+                        {chk.passed ? "PASS" : "FAIL"} · {chk.label}
+                      </span>
+                      <span className="text-right text-[10px] text-white/55">{chk.detail}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {/* Issued & Tracked Verified Tip Cards */}
       {tips.length === 0 ? (
         <div className="glass-card mt-4 p-8 text-center">
-          <div className="text-sm font-medium text-white/80">No tips generated yet</div>
+          <div className="text-sm font-medium text-white/80">No verified tips issued yet</div>
           <p className="mt-1 text-xs text-white/45">
-            Click <strong>+ Get Tip</strong> above to generate an F&amp;O CE/PE or Spot call card.
+            Click <strong>{actionLabel}</strong> above. A call card appears only if all 8
+            market &amp; technical verification checks pass.
           </p>
         </div>
       ) : (
@@ -389,17 +447,14 @@ export default function TipsSection({
                   : "WATCHING";
 
             return (
-              <div
-                key={tip.id}
-                className={`rounded-2xl border p-4 transition-all ${cardTone}`}
-              >
+              <div key={tip.id} className={`rounded-2xl border p-4 transition-all ${cardTone}`}>
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300">
                     <span>#{tip.timeframe.toUpperCase()}</span>
                     {tip.isSimulated ? (
-                      <span className="text-amber-300">#SIMULATED</span>
+                      <span className="text-amber-300">#PRACTICE_SIMULATED</span>
                     ) : (
-                      <span className="text-emerald-300">#LIVE</span>
+                      <span className="text-emerald-300">#VERIFIED_LIVE</span>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -426,9 +481,7 @@ export default function TipsSection({
                   <div className="text-xs font-semibold text-up">
                     TARGET - {tip.targets.join("  ")}
                   </div>
-                  <div className="text-xs font-semibold text-down">
-                    SL - {tip.stopLoss}
-                  </div>
+                  <div className="text-xs font-semibold text-down">SL - {tip.stopLoss}</div>
                 </div>
 
                 {tip.priceTrail.length > 0 ? (
@@ -444,7 +497,7 @@ export default function TipsSection({
                   </div>
                 ) : null}
 
-                <div className="mt-2.5 flex items-center justify-between text-[11px] text-white/50">
+                <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-white/50">
                   <span>{tip.basis}</span>
                   <span className="shrink-0">{tip.createdAtIst} IST</span>
                 </div>
@@ -461,8 +514,8 @@ export default function TipsSection({
       )}
 
       <p className="mt-4 text-[11px] text-white/40">
-        Disclaimer: Mathematical BSM/indicator levels for research &amp; simulation only — not
-        SEBI-registered investment advice or guaranteed accuracy.
+        Disclaimer: Strict 8-gate technical &amp; event verification reduces weak/choppy setups,
+        but no indicator or AI system can guarantee market outcomes. Always size risk responsibly.
       </p>
     </section>
   );

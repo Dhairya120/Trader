@@ -1,0 +1,524 @@
+"""Strict multi-factor tip verification engine.
+
+Refuses to issue a tip ('NO_CALL') whenever market data is not live (unless
+practice mode is explicitly requested), market is closed, trend is sideways,
+ADX is below threshold, indicators conflict, an unknown catalyst event is near,
+or nearby S/R leaves insufficient Risk:Reward room.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from typing import Any
+
+from options.analytics import bsm_price
+
+HEADLINE_INDICES: tuple[tuple[str, str], ...] = (
+    ("NSE", "NIFTY 50"),
+    ("NSE", "NIFTY BANK"),
+    ("BSE", "SENSEX"),
+)
+
+HIGHER_TIMEFRAME_MAP: dict[str, str] = {
+    "1m": "5m",
+    "3m": "15m",
+    "5m": "15m",
+    "15m": "1h",
+    "30m": "4h",
+    "1h": "1d",
+    "4h": "1d",
+    "1d": "1w",
+}
+
+MIN_ADX_STRENGTH = 20.0
+MIN_BARS_REQUIRED = 50
+MIN_CONFLUENCE_REQUIRED = 4
+MIN_RISK_REWARD_RATIO = 1.5
+
+DISCLAIMER = (
+    "Verified mathematical & multi-indicator levels for research/simulation only — "
+    "never guaranteed profit or SEBI-registered investment advice."
+)
+
+
+@dataclass(frozen=True)
+class VerificationCheck:
+    id: str
+    label: str
+    passed: bool
+    detail: str
+
+
+def _num(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _short_label(symbol: str) -> str:
+    upper = symbol.strip().upper()
+    if upper == "NIFTY 50":
+        return "NIFTY"
+    if upper == "NIFTY BANK":
+        return "BANKNIFTY"
+    return upper
+
+
+def _strike_step(symbol: str) -> int:
+    upper = symbol.strip().upper()
+    if "BANK" in upper or "SENSEX" in upper:
+        return 100
+    if "NIFTY" in upper:
+        return 50
+    return 10
+
+
+def _round_level(value: float, step: float = 0.05) -> float:
+    return round(round(value / step) * step, 2)
+
+
+def _nearest_barrier(
+    spot: float,
+    zones: list[dict[str, Any]],
+    direction: str,
+) -> float | None:
+    """Return nearest support (for SELL/PE) or resistance (for BUY/CE) level ahead of entry."""
+    candidates: list[float] = []
+    for z in zones:
+        lvl = _num(z.get("level"))
+        if lvl is None:
+            continue
+        if direction == "BUY" and lvl > spot:
+            candidates.append(lvl)
+        elif direction == "SELL" and lvl < spot:
+            candidates.append(lvl)
+    if not candidates:
+        return None
+    return min(candidates) if direction == "BUY" else max(candidates)
+
+
+def verify_tip_candidate(
+    *,
+    exchange: str,
+    tradingsymbol: str,
+    timeframe: str,
+    mode: str,
+    spot: float | None,
+    freshness: str,
+    session_state: str,
+    bar_count: int,
+    indicators: dict[str, Any],
+    structure: dict[str, Any],
+    higher_tf_trend: str | None = None,
+    events: dict[str, Any] | None = None,
+    news_tilt: dict[str, Any] | None = None,
+    option_rate: float = 0.065,
+    option_vol: float = 0.14,
+    days_to_expiry: float = 4.0,
+    allow_simulated: bool = False,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Run all market & technical verification gates before permitting a tip card."""
+    ex_clean = exchange.strip().upper()
+    sym_clean = tradingsymbol.strip().upper()
+    mode_clean = "SPOT" if mode.strip().upper() == "SPOT" else "FNO"
+    checks: list[VerificationCheck] = []
+
+    # 1. Data freshness gate (refuse simulated/stale unless explicit practice mode)
+    is_practice = allow_simulated and freshness == "SIMULATED"
+    live_ok = freshness == "LIVE" or is_practice
+    checks.append(
+        VerificationCheck(
+            id="live_data",
+            label="Live Market Feed",
+            passed=live_ok,
+            detail=(
+                "LIVE market quote verified"
+                if freshness == "LIVE"
+                else (
+                    "SIMULATED practice feed (not real money)"
+                    if is_practice
+                    else f"Feed is {freshness} — live NSE/BSE quote required to prevent bad fills"
+                )
+            ),
+        )
+    )
+
+    # 2. Session open gate (only required when not in explicit practice mode)
+    session_ok = is_practice or session_state in ("OPEN", "SPECIAL_SESSION")
+    checks.append(
+        VerificationCheck(
+            id="market_session",
+            label="Market Session",
+            passed=session_ok,
+            detail=(
+                f"Session {session_state}"
+                if session_ok
+                else f"Market is {session_state} — no intraday calls outside trading hours"
+            ),
+        )
+    )
+
+    # 3. History & indicator readiness
+    ema20_entry = indicators.get("ema_20", {})
+    ema50_entry = indicators.get("ema_50", {})
+    rsi_entry = indicators.get("rsi_14", {})
+    macd_entry = indicators.get("macd", {})
+    st_entry = indicators.get("supertrend", {})
+    adx_entry = indicators.get("adx_14", {})
+    atr_entry = indicators.get("atr_14", {})
+
+    ema20 = _num(ema20_entry.get("value")) if ema20_entry.get("status") == "ok" else None
+    ema50 = _num(ema50_entry.get("value")) if ema50_entry.get("status") == "ok" else None
+    rsi = _num(rsi_entry.get("value")) if rsi_entry.get("status") == "ok" else None
+    macd_val = _num(macd_entry.get("value")) if macd_entry.get("status") == "ok" else None
+    macd_sig = _num(macd_entry.get("signal")) if macd_entry.get("status") == "ok" else None
+    macd_hist = _num(macd_entry.get("histogram")) if macd_entry.get("status") == "ok" else None
+    st_dir = st_entry.get("direction") if st_entry.get("status") == "ok" else None
+    adx_val = _num(adx_entry.get("value")) if adx_entry.get("status") == "ok" else None
+    plus_di = _num(adx_entry.get("plus_di")) if adx_entry.get("status") == "ok" else None
+    minus_di = _num(adx_entry.get("minus_di")) if adx_entry.get("status") == "ok" else None
+    atr_val = _num(atr_entry.get("value")) if atr_entry.get("status") == "ok" else None
+
+    history_ok = (
+        spot is not None
+        and math.isfinite(spot)
+        and spot > 0
+        and bar_count >= MIN_BARS_REQUIRED
+        and all(
+            v is not None
+            for v in (ema20, ema50, rsi, macd_val, macd_sig, macd_hist, adx_val, atr_val)
+        )
+        and st_dir in ("bullish", "bearish")
+    )
+    checks.append(
+        VerificationCheck(
+            id="candle_history",
+            label="Indicator History",
+            passed=history_ok,
+            detail=(
+                f"{bar_count} bars & all 7 core indicators ready"
+                if history_ok
+                else (
+                    f"Need >= {MIN_BARS_REQUIRED} bars & valid EMA/RSI/MACD/Supertrend/ADX/ATR "
+                    f"(got {bar_count} bars)"
+                )
+            ),
+        )
+    )
+
+    # 4. Trend direction & higher-timeframe alignment
+    trend = str(structure.get("trend") or "sideways").lower()
+    expected_dir: str | None = (
+        "BUY" if trend == "uptrend" else ("SELL" if trend == "downtrend" else None)
+    )
+    htf_norm = str(higher_tf_trend or "").lower()
+    htf_conflict = (
+        expected_dir == "BUY" and htf_norm == "downtrend"
+    ) or (
+        expected_dir == "SELL" and htf_norm == "uptrend"
+    )
+    trend_ok = expected_dir is not None and not htf_conflict
+    checks.append(
+        VerificationCheck(
+            id="trend_direction",
+            label="Trend & Higher-TF",
+            passed=trend_ok,
+            detail=(
+                f"{trend} confirmed" + (f" (higher TF: {htf_norm})" if htf_norm else "")
+                if trend_ok
+                else (
+                    f"Higher timeframe ({htf_norm}) opposes {trend} — conflict"
+                    if htf_conflict
+                    else "Market structure is sideways — do not force a directional call"
+                )
+            ),
+        )
+    )
+
+    # 5. ADX trend strength
+    adx_ok = adx_val is not None and adx_val >= MIN_ADX_STRENGTH
+    checks.append(
+        VerificationCheck(
+            id="trend_strength_adx",
+            label="Trend Strength (ADX)",
+            passed=adx_ok,
+            detail=(
+                f"ADX {adx_val:.1f} >= {MIN_ADX_STRENGTH:.0f}"
+                if adx_val is not None and adx_ok
+                else (
+                    f"ADX {adx_val:.1f} < {MIN_ADX_STRENGTH:.0f} "
+                    "(choppy/weak trend — high false-breakout risk)"
+                    if adx_val is not None
+                    else "ADX unavailable"
+                )
+            ),
+        )
+    )
+
+    # 6. Multi-indicator confluence (needs >= 4 of 5 checks aligned)
+    confluence_hits = 0
+    confluence_notes: list[str] = []
+    macd_bull = (
+        macd_val is not None
+        and macd_sig is not None
+        and macd_hist is not None
+        and macd_val > macd_sig
+        and macd_hist > 0
+    )
+    macd_bear = (
+        macd_val is not None
+        and macd_sig is not None
+        and macd_hist is not None
+        and macd_val < macd_sig
+        and macd_hist < 0
+    )
+    if expected_dir and spot is not None and ema20 is not None and ema50 is not None:
+        if expected_dir == "BUY":
+            if spot > ema20 > ema50:
+                confluence_hits += 1
+                confluence_notes.append("EMA20>EMA50")
+            if st_dir == "bullish":
+                confluence_hits += 1
+                confluence_notes.append("Supertrend+")
+            if macd_bull:
+                confluence_hits += 1
+                confluence_notes.append("MACD+")
+            if rsi is not None and 48.0 <= rsi <= 72.0:
+                confluence_hits += 1
+                confluence_notes.append(f"RSI {rsi:.1f}")
+            if plus_di is not None and minus_di is not None and plus_di > minus_di:
+                confluence_hits += 1
+                confluence_notes.append("+DI>-DI")
+        else:
+            if spot < ema20 < ema50:
+                confluence_hits += 1
+                confluence_notes.append("EMA20<EMA50")
+            if st_dir == "bearish":
+                confluence_hits += 1
+                confluence_notes.append("Supertrend-")
+            if macd_bear:
+                confluence_hits += 1
+                confluence_notes.append("MACD-")
+            if rsi is not None and 28.0 <= rsi <= 52.0:
+                confluence_hits += 1
+                confluence_notes.append(f"RSI {rsi:.1f}")
+            if plus_di is not None and minus_di is not None and minus_di > plus_di:
+                confluence_hits += 1
+                confluence_notes.append("-DI>+DI")
+
+    confluence_ok = expected_dir is not None and confluence_hits >= MIN_CONFLUENCE_REQUIRED
+    checks.append(
+        VerificationCheck(
+            id="indicator_confluence",
+            label="Indicator Confluence",
+            passed=confluence_ok,
+            detail=(
+                f"{confluence_hits}/5 aligned ({', '.join(confluence_notes) or 'none'})"
+                if expected_dir
+                else "Cannot score alignment without clear trend"
+            ),
+        )
+    )
+
+    # 7. Event catalyst & breaking news conflict gate
+    ev = events or {}
+    has_unknown_event = bool(ev.get("has_unknown_major_event"))
+    event_window = bool(ev.get("event_in_horizon_window"))
+    tilt_val = _num((news_tilt or {}).get("tilt"))
+    news_conflict = tilt_val is not None and (
+        (expected_dir == "BUY" and tilt_val <= -0.35)
+        or (expected_dir == "SELL" and tilt_val >= 0.35)
+    )
+    catalyst_ok = not has_unknown_event and not event_window and not news_conflict
+    checks.append(
+        VerificationCheck(
+            id="event_catalyst_safety",
+            label="Event & News Safety",
+            passed=catalyst_ok,
+            detail=(
+                "No conflicting macro event or opposing breaking news"
+                if catalyst_ok
+                else (
+                    f"Active news tilt ({tilt_val:+.2f}) conflicts with {expected_dir}"
+                    if news_conflict and tilt_val is not None
+                    else (
+                        "Major / unverified catalyst inside trading window — "
+                        "avoid surprise gap/spike risk"
+                    )
+                )
+            ),
+        )
+    )
+
+    # 8. Risk-Reward & S/R room gate
+    rr_ok = False
+    rr_ratio: float | None = None
+    barrier_detail = "Need clear trend and ATR to measure S/R room"
+    if expected_dir and spot is not None and atr_val is not None and atr_val > 0:
+        stop_dist = atr_val * 1.2
+        t1_dist = atr_val * 1.8
+        zones = (
+            structure.get("resistance_zones", [])
+            if expected_dir == "BUY"
+            else structure.get("support_zones", [])
+        )
+        barrier = _nearest_barrier(spot, zones, expected_dir)
+        room = abs(barrier - spot) if barrier is not None else t1_dist * 1.5
+        effective_target_dist = min(t1_dist, room) if barrier is not None else t1_dist
+        rr_ratio = round(effective_target_dist / stop_dist, 2) if stop_dist > 0 else 0.0
+        rr_ok = rr_ratio >= MIN_RISK_REWARD_RATIO
+        barrier_detail = (
+            f"R:R 1:{rr_ratio:.2f} (next S/R @ {barrier:.2f})"
+            if barrier is not None
+            else f"R:R 1:{rr_ratio:.2f} (no immediate S/R barrier)"
+        )
+        if not rr_ok:
+            barrier_detail = (
+                f"Low R:R 1:{rr_ratio:.2f} < 1:{MIN_RISK_REWARD_RATIO:.1f} — "
+                "nearest S/R barrier too close"
+            )
+    checks.append(
+        VerificationCheck(
+            id="risk_reward_room",
+            label="S/R Room & R:R",
+            passed=rr_ok,
+            detail=barrier_detail,
+        )
+    )
+
+    all_passed = all(c.passed for c in checks)
+    failed = [c for c in checks if not c.passed]
+
+    if not all_passed or spot is None or atr_val is None or expected_dir is None:
+        reason_text = "; ".join(f"{c.label}: {c.detail}" for c in failed[:3])
+        return {
+            "exchange": ex_clean,
+            "tradingsymbol": sym_clean,
+            "short_name": _short_label(sym_clean),
+            "timeframe": timeframe,
+            "mode": mode_clean,
+            "verdict": "NO_CALL",
+            "is_verified": False,
+            "is_practice": is_practice,
+            "spot": spot,
+            "freshness": freshness,
+            "session_state": session_state,
+            "confluence_score": f"{confluence_hits}/5",
+            "risk_reward": rr_ratio,
+            "summary": (
+                f"NO TIP on {_short_label(sym_clean)} — "
+                f"verification failed ({len(failed)}/{len(checks)} gates blocked). "
+                "Wait and protect capital."
+            ),
+            "reason": reason_text,
+            "checks": [asdict(c) for c in checks],
+            "tip": None,
+            "disclaimer": DISCLAIMER,
+        }
+
+    created_ist = (
+        now.strftime("%I:%M %p").lstrip("0")
+        if now is not None
+        else datetime.now().strftime("%I:%M %p").lstrip("0")
+    )
+    basis = (
+        f"{confluence_hits}/5 aligned ({', '.join(confluence_notes[:3])}) · "
+        f"ADX {adx_val:.1f} · R:R 1:{rr_ratio:.1f}"
+    )
+
+    if mode_clean == "FNO":
+        opt_type = "CE" if expected_dir == "BUY" else "PE"
+        step = _strike_step(sym_clean)
+        strike = int(round(spot / step) * step)
+        ttm = max(days_to_expiry, 1.0) / 365.0
+        fair_prem = bsm_price(
+            spot=spot,
+            strike=float(strike),
+            ttm_years=ttm,
+            rate=option_rate,
+            vol=option_vol,
+            option_type=opt_type,
+        )
+        # Scale option target & SL from delta (~0.52) * ATR move for realistic levels
+        prem_atr = max(fair_prem * 0.08, atr_val * 0.52)
+        entry_low = round(max(10.0, fair_prem - prem_atr * 0.15), 1)
+        entry_high = round(entry_low + max(3.0, prem_atr * 0.25), 1)
+        targets = [
+            round(entry_high + prem_atr * 1.4, 1),
+            round(entry_high + prem_atr * 2.2, 1),
+            round(entry_high + prem_atr * 3.2, 1),
+        ]
+        sl = round(max(5.0, entry_low - prem_atr * 0.85), 1)
+        tip_specific = {
+            "contractLabel": f"{_short_label(sym_clean)} {strike} {opt_type}",
+            "optionType": opt_type,
+            "strike": strike,
+            "direction": "BUY",
+        }
+    else:
+        sign = 1.0 if expected_dir == "BUY" else -1.0
+        entry_low = _round_level(spot)
+        entry_high = _round_level(spot + sign * atr_val * 0.15)
+        targets = [
+            _round_level(spot + sign * atr_val * 1.8),
+            _round_level(spot + sign * atr_val * 2.6),
+            _round_level(spot + sign * atr_val * 3.5),
+        ]
+        sl = _round_level(spot - sign * atr_val * 1.2)
+        tip_specific = {
+            "contractLabel": f"{_short_label(sym_clean)} {expected_dir}",
+            "optionType": "SPOT",
+            "direction": expected_dir,
+        }
+
+    tip_payload = {
+        "exchange": ex_clean,
+        "tradingsymbol": sym_clean,
+        **tip_specific,
+        "entryLow": entry_low,
+        "entryHigh": entry_high,
+        "targets": targets,
+        "stopLoss": sl,
+        "createdAtIst": created_ist,
+        "timeframe": timeframe,
+        "basis": basis,
+        "confluenceScore": f"{confluence_hits}/5",
+        "riskReward": rr_ratio,
+        "isSimulated": freshness == "SIMULATED",
+    }
+
+    return {
+        "exchange": ex_clean,
+        "tradingsymbol": sym_clean,
+        "short_name": _short_label(sym_clean),
+        "timeframe": timeframe,
+        "mode": mode_clean,
+        "verdict": "PRACTICE_TIP" if is_practice else "VERIFIED_TIP",
+        "is_verified": not is_practice,
+        "is_practice": is_practice,
+        "spot": spot,
+        "freshness": freshness,
+        "session_state": session_state,
+        "confluence_score": f"{confluence_hits}/5",
+        "risk_reward": rr_ratio,
+        "summary": (
+            f"PRACTICE SETUP on {_short_label(sym_clean)} "
+            "(simulated price, technical gates passed)"
+            if is_practice
+            else (
+                f"VERIFIED SETUP on {_short_label(sym_clean)} — "
+                f"all {len(checks)}/{len(checks)} gates passed"
+            )
+        ),
+        "reason": "",
+        "checks": [asdict(c) for c in checks],
+        "tip": tip_payload,
+        "disclaimer": DISCLAIMER,
+    }

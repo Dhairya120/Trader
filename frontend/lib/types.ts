@@ -846,6 +846,60 @@ export type OptionsAnalyzeResponse = {
   disclosures: string[];
 };
 
+export type TipVerificationCheck = {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+};
+
+export type VerifiedTipPayload = {
+  exchange: string;
+  tradingsymbol: string;
+  contractLabel: string;
+  optionType: "CE" | "PE" | "SPOT";
+  strike?: number;
+  direction: "BUY" | "SELL";
+  entryLow: number;
+  entryHigh: number;
+  targets: [number, number, number];
+  stopLoss: number;
+  createdAtIst: string;
+  timeframe: string;
+  basis: string;
+  confluenceScore?: string;
+  riskReward?: number;
+  isSimulated: boolean;
+};
+
+export type TipVerificationResponse = {
+  exchange: string;
+  tradingsymbol: string;
+  short_name: string;
+  timeframe: string;
+  mode: "FNO" | "SPOT";
+  verdict: "VERIFIED_TIP" | "PRACTICE_TIP" | "NO_CALL";
+  is_verified: boolean;
+  is_practice: boolean;
+  spot: number | null;
+  freshness: Freshness;
+  session_state: string;
+  confluence_score: string;
+  risk_reward: number | null;
+  summary: string;
+  reason: string;
+  checks: TipVerificationCheck[];
+  tip: VerifiedTipPayload | null;
+  disclaimer: string;
+};
+
+export type TipScanResponse = {
+  results: TipVerificationResponse[];
+  verified_count: number;
+  no_call_count: number;
+  disclaimer: string;
+};
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:5000";
 
 export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {

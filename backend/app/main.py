@@ -82,6 +82,14 @@ from setups.engine import (
     evaluate_setup,
 )
 from setups.validation import load_setup_validation_report
+from tips.verifier import (
+    DISCLAIMER as TIPS_DISCLAIMER,
+)
+from tips.verifier import (
+    HEADLINE_INDICES,
+    HIGHER_TIMEFRAME_MAP,
+    verify_tip_candidate,
+)
 
 from app.config import Settings
 from app.crypto import decrypt_token, encrypt_token
@@ -243,6 +251,20 @@ class OptionsAnalyzeIn(BaseModel):
 
 class OptionsChainSummaryIn(BaseModel):
     rows: list[dict] = []
+
+
+class TipVerifyIn(BaseModel):
+    exchange: str = "NSE"
+    tradingsymbol: str = "NIFTY 50"
+    timeframe: str = "5m"
+    mode: str = "FNO"
+    allow_simulated: bool = False
+
+
+class TipScanIn(BaseModel):
+    timeframe: str = "5m"
+    mode: str = "FNO"
+    allow_simulated: bool = False
 
 
 class Hub:
@@ -1683,6 +1705,105 @@ def create_app(
             "oi_change": oi_change,
             "max_pain": max_pain,
             "disclosures": cfg["disclosures"],
+        }
+
+    def _evaluate_verified_tip(
+        exchange: str,
+        tradingsymbol: str,
+        timeframe: str,
+        mode: str,
+        allow_simulated: bool,
+    ) -> dict:
+        if timeframe not in VALID_TIMEFRAMES:
+            raise HTTPException(status_code=400, detail="Unsupported timeframe")
+        ex_clean = exchange.strip().upper()
+        sym_clean = tradingsymbol.strip().upper()
+        now = _now(app)
+        session_snap = evaluate_session(now, app.state.calendar)
+        primary = _compute_analysis_payload(app, ex_clean, sym_clean, timeframe)
+
+        htf = HIGHER_TIMEFRAME_MAP.get(timeframe)
+        htf_trend: str | None = None
+        if htf and htf in VALID_TIMEFRAMES:
+            htf_payload = _compute_analysis_payload(app, ex_clean, sym_clean, htf)
+            htf_trend = str(htf_payload.get("structure", {}).get("trend") or "") or None
+
+        quote = app.state.live_quotes.get((ex_clean, sym_clean)) or app.state.store.load_quotes(
+            [(ex_clean, sym_clean)]
+        ).get((ex_clean, sym_clean))
+        spot: float | None = (
+            float(quote.last_price)
+            if quote is not None and quote.last_price is not None
+            else None
+        )
+        if spot is None and primary["bar_count"] > 0:
+            row = app.state.store.get(ex_clean, sym_clean)
+            if row is not None and row.instrument_token is not None:
+                bars = _load_or_build_candles(
+                    app.state.store,
+                    app.state.provider,
+                    row.id,
+                    row.instrument_token,
+                    timeframe,
+                    _default_start(now, timeframe),
+                    now,
+                )
+                if bars and bars[-1].close is not None:
+                    spot = float(bars[-1].close)
+
+        events_ctx: dict | None = None
+        news_ctx: dict | None = None
+        try:
+            outlook_res = _run_outlook_eval(ex_clean, sym_clean, "intraday", persist=False)
+            ctx = outlook_res.get("context", {})
+            events_ctx = ctx.get("events")
+            news_ctx = ctx.get("news_tilt")
+        except HTTPException:
+            events_ctx = None
+            news_ctx = None
+
+        opt_cfg = load_options_config()
+        return verify_tip_candidate(
+            exchange=ex_clean,
+            tradingsymbol=sym_clean,
+            timeframe=timeframe,
+            mode=mode,
+            spot=spot,
+            freshness=primary["freshness"],
+            session_state=session_snap.state.value,
+            bar_count=primary["bar_count"],
+            indicators=primary["indicators"],
+            structure=primary["structure"],
+            higher_tf_trend=htf_trend,
+            events=events_ctx,
+            news_tilt=news_ctx,
+            option_rate=float(opt_cfg["risk_free_rate"]),
+            allow_simulated=allow_simulated,
+            now=now.astimezone(IST),
+        )
+
+    @app.post("/api/tips/verify")
+    def verify_tip_route(body: TipVerifyIn):
+        return _evaluate_verified_tip(
+            body.exchange,
+            body.tradingsymbol,
+            body.timeframe,
+            body.mode,
+            body.allow_simulated,
+        )
+
+    @app.post("/api/tips/scan-indices")
+    def scan_indices_tips_route(body: TipScanIn):
+        results = [
+            _evaluate_verified_tip(ex, sym, body.timeframe, body.mode, body.allow_simulated)
+            for ex, sym in HEADLINE_INDICES
+        ]
+        verified_count = sum(1 for item in results if item["tip"] is not None)
+        return {
+            "results": results,
+            "verified_count": verified_count,
+            "no_call_count": len(results) - verified_count,
+            "disclaimer": TIPS_DISCLAIMER,
         }
 
     @app.get("/auth/kite/login")
