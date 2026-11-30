@@ -1,6 +1,6 @@
 # Deferred & Key-Dependent Items (`docs/DEFERRED.md`)
 
-**Updated:** 2026-11-29 IST  
+**Updated:** 2026-11-30 IST  
 **Policy:** Per `.agents/rules/50-keys-policy.md`, live-data and paid-credential features are deferred until their keys or runtime dependencies are provided. Nothing here uses fabricated data or simulated live claims.
 
 ---
@@ -34,5 +34,5 @@
 |---|---|---|
 | Redis pub/sub & hot cache (`redis://localhost:6379/0`) | **NOT VERIFIED** locally (Redis not started on host; backend degrades cleanly without Redis). | Install/start Docker Compose Redis 7 or local Redis bound to `127.0.0.1:6379`. |
 | TimescaleDB extension policies (hypertables/compression/retention) | **Optional** (`timescaledb=False` on local PostgreSQL 19.0; plain Postgres indexes active). | Use Docker Compose `timescale/timescaledb` or local TimescaleDB extension if compression/retention policies are desired. |
-| Scheduled automated reports archive view & IST worker persistence | Partially wired (`overview.reports` shows skeletons); automated persisted IST job execution and Diagnostics job status arrive in **Stage D**. | Implemented in Stage D without live provider keys (calendar/holiday-gated). |
+| Scheduled automated reports archive view & IST worker persistence | **Implemented in Stage D** (calendar/holiday-gated; persisted when PostgreSQL is attached). | In-memory fallback runs cleanly on Render/dev without Postgres; attach Postgres for cross-restart job history. |
 | Subset helper endpoints (`GET /api/session`, `GET /api/ai/facts`) | **Intentionally helper-only** in backend API. | Identical data already rendered via `/api/quotes` + `/ws/market` (`session`) and `POST /api/ai/summary` (`facts`). |

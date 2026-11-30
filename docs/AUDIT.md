@@ -1,8 +1,8 @@
 # Codebase Audit (`docs/AUDIT.md`)
 
-**Audit Date:** 2026-11-29 IST  
-**Branch:** `feature/pending-work` (Stage A audit closure from `feature/market-outlook`)  
-**Scope:** Verification of Phases 0–5 & Outlook Stages 1–3 runtime code, tests, API/UI contracts for all 13 modules, indicator math, backtester look-ahead safety, transaction cost schedule, `STALE`/`UNAVAILABLE`/`SIMULATED` gating, and PostgreSQL 16 or newer (tested on 19) ledger/backup runtime.
+**Audit Date:** 2026-11-30 IST  
+**Branch:** `feature/pending-work` (Stages A–H complete)  
+**Scope:** Verification of Phases 0–5 & Stages A–H runtime code, tests, API/UI contracts (including Options Analytics), indicator math, backtester look-ahead safety, transaction cost schedule, `STALE`/`UNAVAILABLE`/`SIMULATED` gating, and PostgreSQL 16 or newer (tested on 19) ledger/backup runtime.
 
 ---
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | Backend lint (`ruff check backend scripts`) | **VERIFIED** | `All checks passed!` |
 | Frontend static check & build (`tsc --noEmit && next lint && next build`) | **VERIFIED** | Zero TypeScript/ESLint errors or warnings; production bundle compiled cleanly |
-| Backend test suite (`pytest backend\tests -v`) | **VERIFIED** | **69 passed** across 9 test files (`test_session`, `test_candles`, `test_freshness`, `test_provider`, `test_indicators`, `test_news_ai`, `test_risk`, `test_backtest_setups`, `test_outlook`) |
+| Backend test suite (`pytest backend\tests -v`) | **VERIFIED** | **99 passed** across all backend test suites (including `test_provider_layer`, `test_scheduler_reports`, `test_setup_validation`, `test_frontend_stage_f_api`, and `test_options`) |
 | API / UI wiring (13 modules + reports) | **VERIFIED** | All 13 modules mapped API <-> UI below; `/api/corporate-actions` (`GET`/`POST` in `Phase45Panels.tsx`) and `/api/outlook/resolve` (`POST` button in `MarketOutlookPanel.tsx` Diagnostics) now wired in UI. `GET /api/session` and `GET /api/ai/facts` remain helper-only mirrors (see `docs/DEFERRED.md`). |
 | Indicators vs reference values (`backend/indicators/ta.py`) | **VERIFIED** | Resolved Stage A closure (previously `PARTIAL`): `test_indicators.py` now asserts exact worked numeric values for `sma`, `ema`, `rsi`, `session_vwap`, `bollinger`, `atr`, `macd`, `supertrend`, `adx`, and `stoch_rsi`. |
 | Backtester zero look-ahead (`backend/backtest/engine.py`) | **VERIFIED** | `run_backtest` feeds strictly `clean[:i + 1]` and fills at `clean[i + 1].open`; wall-clock note closed via injected `as_of_date` parameter passed from `_now(app).astimezone(IST).date()` (`test_backtest_as_of_date_respects_cost_expiry_without_wall_clock`). |
