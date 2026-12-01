@@ -1779,6 +1779,7 @@ def create_app(
             news_ctx = None
 
         opt_cfg = load_options_config()
+        chain_lookup = getattr(app.state.provider, "option_contract_quote", None)
         return verify_tip_candidate(
             exchange=ex_clean,
             tradingsymbol=sym_clean,
@@ -1796,6 +1797,7 @@ def create_app(
             option_rate=float(opt_cfg["risk_free_rate"]),
             allow_simulated=allow_simulated,
             now=now.astimezone(IST),
+            option_chain_lookup=chain_lookup if callable(chain_lookup) else None,
         )
 
     @app.post("/api/tips/verify")

@@ -144,6 +144,7 @@ class GrowwProvider:
         self._limiter = _RateLimiter(4.0)
         self._token_map: dict[int, tuple[str, str, str]] = {}
         self._quote_cache: dict[tuple[str, str], tuple[float, QuoteRecord]] = {}
+        self._chain_cache: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
         self._rate_limit_until = 0.0
         self._seed_default_tokens()
 
@@ -555,6 +556,11 @@ class GrowwProvider:
         _, groww_sym = _SYMBOL_TO_GROWW.get(
             (ex_clean, underlying.strip().upper()), ("CASH", underlying)
         )
+        cache_key = (ex_clean, groww_sym, expiry_date)
+        now_m = time.monotonic()
+        hit = self._chain_cache.get(cache_key)
+        if hit is not None and now_m - hit[0] < 3.0:
+            return hit[1]
         self._limiter.wait()
         res = self._client.get(
             f"{_GROWW_BASE_URL}/option-chain/exchange/{ex_clean}/underlying/{groww_sym}",
@@ -563,7 +569,50 @@ class GrowwProvider:
         )
         res.raise_for_status()
         body = res.json()
-        return body.get("payload") if isinstance(body.get("payload"), dict) else body
+        payload = body.get("payload") if isinstance(body.get("payload"), dict) else body
+        self._chain_cache[cache_key] = (now_m, payload)
+        return payload
+
+    def option_contract_quote(
+        self,
+        exchange: str,
+        underlying: str,
+        expiry_date: str,
+        strike: int,
+        opt_type: str,
+    ) -> dict[str, Any] | None:
+        """Return live LTP & Greeks for a specific strike/CE|PE from Groww option chain."""
+        try:
+            chain = self.option_chain(exchange, underlying, expiry_date)
+        except Exception as exc:
+            log.warning(
+                "Groww option chain fetch failed for %s:%s %s: %s",
+                exchange,
+                underlying,
+                expiry_date,
+                exc,
+            )
+            return None
+        strikes = chain.get("strikes") if isinstance(chain, dict) else None
+        if not isinstance(strikes, dict):
+            return None
+        row = strikes.get(str(strike)) or strikes.get(f"{strike}.0")
+        if not isinstance(row, dict):
+            return None
+        leg = row.get(opt_type.upper())
+        if not isinstance(leg, dict):
+            return None
+        ltp_val = leg.get("ltp") or leg.get("last_price")
+        if ltp_val is None:
+            return None
+        greeks = leg.get("greeks") if isinstance(leg.get("greeks"), dict) else {}
+        return {
+            "ltp": float(ltp_val),
+            "delta": greeks.get("delta"),
+            "iv": greeks.get("iv"),
+            "oi": leg.get("open_interest"),
+            "trading_symbol": leg.get("trading_symbol"),
+        }
 
     def can_stream(self) -> bool:
         return False

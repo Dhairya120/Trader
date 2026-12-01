@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import calendar
 import math
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -201,6 +202,7 @@ def verify_tip_candidate(
     days_to_expiry: float | None = None,
     allow_simulated: bool = False,
     now: datetime | None = None,
+    option_chain_lookup: Callable[[str, str, str, int, str], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """Run all market & technical verification gates before permitting a tip card."""
     ex_clean = exchange.strip().upper()
@@ -527,30 +529,52 @@ def verify_tip_candidate(
         opt_type = "CE" if expected_dir == "BUY" else "PE"
         step = _strike_step(sym_clean)
         strike = int(round(spot / step) * step)
-        ttm = max(effective_dte, 0.25) / 365.0
-        fair_prem = bsm_price(
-            spot=spot,
-            strike=float(strike),
-            ttm_years=ttm,
-            rate=option_rate,
-            vol=option_vol,
-            option_type=opt_type,
+        live_opt = (
+            option_chain_lookup(
+                ex_clean,
+                sym_clean,
+                str(expiry_info["expiry_date"]),
+                strike,
+                opt_type,
+            )
+            if option_chain_lookup is not None
+            else None
         )
-        # Scale option target & SL from delta (~0.52) * ATR move for realistic levels
-        prem_atr = max(fair_prem * 0.08, atr_val * 0.52)
-        entry_low = round(max(10.0, fair_prem - prem_atr * 0.15), 1)
-        entry_high = round(entry_low + max(3.0, prem_atr * 0.25), 1)
+        live_ltp = _num(live_opt.get("ltp")) if isinstance(live_opt, dict) else None
+        live_delta = _num(live_opt.get("delta")) if isinstance(live_opt, dict) else None
+        delta_abs = abs(live_delta) if live_delta is not None and abs(live_delta) > 0.1 else 0.52
+
+        if live_ltp is not None and live_ltp > 0:
+            fair_prem = live_ltp
+            price_source = "LIVE_OPTION_CHAIN"
+        else:
+            ttm = max(effective_dte, 0.25) / 365.0
+            fair_prem = bsm_price(
+                spot=spot,
+                strike=float(strike),
+                ttm_years=ttm,
+                rate=option_rate,
+                vol=option_vol,
+                option_type=opt_type,
+            )
+            price_source = "BSM_ESTIMATE"
+
+        # Scale option entry band, target & SL from real delta * ATR move around live LTP
+        prem_atr = max(fair_prem * 0.12, atr_val * delta_abs)
+        entry_low = round(max(5.0, fair_prem - prem_atr * 0.12), 1)
+        entry_high = round(fair_prem + max(2.0, prem_atr * 0.18), 1)
         targets = [
             round(entry_high + prem_atr * 1.4, 1),
             round(entry_high + prem_atr * 2.2, 1),
             round(entry_high + prem_atr * 3.2, 1),
         ]
-        sl = round(max(5.0, entry_low - prem_atr * 0.85), 1)
+        sl = round(max(2.0, entry_low - prem_atr * 0.85), 1)
         tip_specific = {
             "contractLabel": f"{_short_label(sym_clean)} {strike} {opt_type}",
             "optionType": opt_type,
             "strike": strike,
             "direction": "BUY",
+            "priceSource": price_source,
         }
     else:
         sign = 1.0 if expected_dir == "BUY" else -1.0
