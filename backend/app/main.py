@@ -2169,6 +2169,17 @@ def _sync_system_alerts(app: FastAPI) -> None:
             )
 
 
+_TF_SECONDS: dict[str, int] = {
+    "1m": 60,
+    "3m": 180,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "4h": 14400,
+}
+
+
 def _load_or_build_candles(
     store: MemoryStore,
     provider,
@@ -2179,20 +2190,39 @@ def _load_or_build_candles(
     end: datetime,
 ) -> list[Bar]:
     cached = store.load_candles(instrument_id, timeframe, start, end)
-    if cached:
+    tf_sec = _TF_SECONDS.get(timeframe)
+    is_live_provider = provider.name != "simulated" and provider.status().connected
+    stale_cached = bool(
+        cached
+        and tf_sec is not None
+        and is_live_provider
+        and (end - cached[-1].open_time).total_seconds() > tf_sec
+    )
+    if cached and not stale_cached:
         return cached
     if timeframe in INTRADAY_RESAMPLE:
         minute_bars = store.load_candles(instrument_id, "1m", start, end)
-        if not minute_bars and provider.status().connected:
-            raw_min = provider.historical(instrument_token, start, end, "minute")
-            minute_bars = _records_to_bars(raw_min)
-            if minute_bars:
-                store.save_candles(instrument_id, "1m", minute_bars)
+        minute_stale = bool(
+            minute_bars
+            and is_live_provider
+            and (end - minute_bars[-1].open_time).total_seconds() > 60
+        )
+        if (not minute_bars or minute_stale) and provider.status().connected:
+            fetch_from = (
+                minute_bars[-1].open_time - timedelta(minutes=2)
+                if minute_bars
+                else start
+            )
+            raw_min = provider.historical(instrument_token, fetch_from, end, "minute")
+            fresh_min = _records_to_bars(raw_min)
+            if fresh_min:
+                store.save_candles(instrument_id, "1m", fresh_min)
+                minute_bars = store.load_candles(instrument_id, "1m", start, end)
         if minute_bars:
             resampled = resample(minute_bars, timeframe)
             if resampled:
                 store.save_candles(instrument_id, timeframe, resampled)
-            return resampled
+            return resampled or cached
     if timeframe in DAILY_RESAMPLE:
         daily_bars = store.load_candles(instrument_id, "1d", start, end)
         if not daily_bars and provider.status().connected:
@@ -2206,12 +2236,14 @@ def _load_or_build_candles(
                 store.save_candles(instrument_id, timeframe, resampled)
             return resampled
     if not provider.status().connected or timeframe not in INTERVALS:
-        return []
-    raw = provider.historical(instrument_token, start, end, INTERVALS[timeframe])
+        return cached
+    fetch_from = cached[-1].open_time - timedelta(minutes=5) if cached else start
+    raw = provider.historical(instrument_token, fetch_from, end, INTERVALS[timeframe])
     bars = _records_to_bars(raw)
     if bars:
         store.save_candles(instrument_id, timeframe, bars)
-    return bars
+        return store.load_candles(instrument_id, timeframe, start, end)
+    return cached
 
 
 def _records_to_bars(raw) -> list[Bar]:
