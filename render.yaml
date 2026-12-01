@@ -11,7 +11,7 @@ services:
       - key: APP_ENV
         value: development
       - key: DATA_PROVIDER
-        value: simulated
+        value: groww
       - key: APP_SECRET
         generateValue: true
       - key: OUTLOOK_LEDGER_DATABASE_URL
@@ -19,6 +19,10 @@ services:
       - key: CORS_ORIGINS
         value: https://market-terminal-frontend.onrender.com,https://frontend-phi-two-36.vercel.app
       - key: DATABASE_URL
+        sync: false
+      - key: GROWW_API_KEY
+        sync: false
+      - key: GROWW_API_SECRET
         sync: false
       - key: KITE_API_KEY
         sync: false
@@ -37,4 +41,4 @@ services:
     plan: free
     envVars:
       - key: NEXT_PUBLIC_API_URL
-        value: https://trader-ieyh.onrender.com
+        value: https://market-terminal-backend-b7o7.onrender.com
