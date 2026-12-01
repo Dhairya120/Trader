@@ -298,13 +298,15 @@ def verify_tip_candidate(
     # 4. Trend direction & higher-timeframe alignment
     trend = str(structure.get("trend") or "sideways").lower()
     expected_dir: str | None = (
-        "BUY" if trend == "uptrend" else ("SELL" if trend == "downtrend" else None)
+        "BUY"
+        if trend in ("uptrend", "bullish")
+        else ("SELL" if trend in ("downtrend", "bearish") else None)
     )
     htf_norm = str(higher_tf_trend or "").lower()
-    htf_conflict = (
-        expected_dir == "BUY" and htf_norm == "downtrend"
-    ) or (
-        expected_dir == "SELL" and htf_norm == "uptrend"
+    htf_is_bull = htf_norm in ("uptrend", "bullish")
+    htf_is_bear = htf_norm in ("downtrend", "bearish")
+    htf_conflict = (expected_dir == "BUY" and htf_is_bear) or (
+        expected_dir == "SELL" and htf_is_bull
     )
     trend_ok = expected_dir is not None and not htf_conflict
     checks.append(
@@ -410,15 +412,15 @@ def verify_tip_candidate(
     )
 
     # 7. Event catalyst & breaking news conflict gate
+    # Only block for an actual event inside the intraday horizon window
     ev = events or {}
-    has_unknown_event = bool(ev.get("has_unknown_major_event"))
     event_window = bool(ev.get("event_in_horizon_window"))
     tilt_val = _num((news_tilt or {}).get("tilt"))
     news_conflict = tilt_val is not None and (
         (expected_dir == "BUY" and tilt_val <= -0.35)
         or (expected_dir == "SELL" and tilt_val >= 0.35)
     )
-    catalyst_ok = not has_unknown_event and not event_window and not news_conflict
+    catalyst_ok = not event_window and not news_conflict
     checks.append(
         VerificationCheck(
             id="event_catalyst_safety",
