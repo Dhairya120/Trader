@@ -202,6 +202,7 @@ def verify_tip_candidate(
     option_vol: float = 0.14,
     days_to_expiry: float | None = None,
     allow_simulated: bool = False,
+    allow_moderate_risk: bool = False,
     now: datetime | None = None,
     option_chain_lookup: Callable[[str, str, str, int, str], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
@@ -483,7 +484,39 @@ def verify_tip_candidate(
     all_passed = all(c.passed for c in checks)
     failed = [c for c in checks if not c.passed]
 
-    if not all_passed or spot is None or atr_val is None or expected_dir is None:
+    # Moderate-risk allowance: all 6 hard safety gates pass, and soft gates
+    # (ADX >= 15 and R:R >= 1.2) are borderline rather than broken.
+    hard_gate_ids = {
+        "live_data",
+        "market_session",
+        "candle_history",
+        "trend_direction",
+        "indicator_confluence",
+        "event_catalyst_safety",
+    }
+    hard_ok = all(c.passed for c in checks if c.id in hard_gate_ids)
+    adx_soft_ok = adx_val is not None and adx_val >= 15.0
+    rr_soft_ok = rr_ratio is not None and rr_ratio >= 1.2
+    moderate_ok = (
+        not all_passed
+        and allow_moderate_risk
+        and hard_ok
+        and adx_soft_ok
+        and rr_soft_ok
+    )
+
+    risk_notes: list[str] = []
+    if moderate_ok:
+        for c in failed:
+            risk_notes.append(f"{c.label}: {c.detail}")
+    risk_note = "; ".join(risk_notes)
+
+    if (
+        (not all_passed and not moderate_ok)
+        or spot is None
+        or atr_val is None
+        or expected_dir is None
+    ):
         reason_text = "; ".join(f"{c.label}: {c.detail}" for c in failed[:3])
         return {
             "exchange": ex_clean,
@@ -494,6 +527,8 @@ def verify_tip_candidate(
             "verdict": "NO_CALL",
             "is_verified": False,
             "is_practice": is_practice,
+            "risk_level": "BLOCKED",
+            "risk_note": reason_text,
             "spot": spot,
             "freshness": freshness,
             "session_state": session_state,
@@ -611,8 +646,32 @@ def verify_tip_candidate(
         "expiryType": expiry_info["expiry_type"],
         "dteDays": expiry_info["dte_days"],
         "isExpiryDay": expiry_info["is_expiry_day"],
+        "riskLevel": "MODERATE" if moderate_ok else "LOW",
+        "riskNote": risk_note,
         "isSimulated": freshness == "SIMULATED",
     }
+
+    verdict = (
+        "PRACTICE_TIP"
+        if is_practice
+        else ("MODERATE_RISK_TIP" if moderate_ok else "VERIFIED_TIP")
+    )
+    risk_level = "MODERATE" if moderate_ok else "LOW"
+    if is_practice:
+        summary_msg = (
+            f"PRACTICE SETUP on {_short_label(sym_clean)} "
+            "(simulated price, technical gates passed)"
+        )
+    elif moderate_ok:
+        summary_msg = (
+            f"MODERATE RISK SETUP on {_short_label(sym_clean)} — "
+            f"{len(checks) - len(failed)}/{len(checks)} gates passed (use smaller lot & strict SL)"
+        )
+    else:
+        summary_msg = (
+            f"VERIFIED SETUP on {_short_label(sym_clean)} — "
+            f"all {len(checks)}/{len(checks)} gates passed"
+        )
 
     return {
         "exchange": ex_clean,
@@ -620,9 +679,11 @@ def verify_tip_candidate(
         "short_name": _short_label(sym_clean),
         "timeframe": timeframe,
         "mode": mode_clean,
-        "verdict": "PRACTICE_TIP" if is_practice else "VERIFIED_TIP",
-        "is_verified": not is_practice,
+        "verdict": verdict,
+        "is_verified": not is_practice and not moderate_ok,
         "is_practice": is_practice,
+        "risk_level": risk_level,
+        "risk_note": risk_note,
         "spot": spot,
         "freshness": freshness,
         "session_state": session_state,
@@ -633,15 +694,7 @@ def verify_tip_candidate(
         "expiry_type": expiry_info["expiry_type"],
         "dte_days": expiry_info["dte_days"],
         "is_expiry_day": expiry_info["is_expiry_day"],
-        "summary": (
-            f"PRACTICE SETUP on {_short_label(sym_clean)} "
-            "(simulated price, technical gates passed)"
-            if is_practice
-            else (
-                f"VERIFIED SETUP on {_short_label(sym_clean)} — "
-                f"all {len(checks)}/{len(checks)} gates passed"
-            )
-        ),
+        "summary": summary_msg,
         "reason": "",
         "checks": [asdict(c) for c in checks],
         "tip": tip_payload,

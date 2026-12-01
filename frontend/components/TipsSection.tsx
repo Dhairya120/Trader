@@ -66,6 +66,7 @@ export default function TipsSection({
   const [tipMode, setTipMode] = useState<"FNO" | "SPOT">("FNO");
   const [targetKey, setTargetKey] = useState<string>("SCAN_ALL");
   const [allowPractice, setAllowPractice] = useState(false);
+  const [allowModerateRisk, setAllowModerateRisk] = useState(true);
   const [reports, setReports] = useState<TipVerificationResponse[]>([]);
   const [loading, setLoading] = useState(false);
   const [tipError, setTipError] = useState("");
@@ -187,6 +188,7 @@ export default function TipsSection({
             timeframe,
             mode: tipMode,
             allow_simulated: allowPractice,
+            allow_moderate_risk: allowModerateRisk,
           }),
         });
         if (!res.ok) {
@@ -208,6 +210,7 @@ export default function TipsSection({
             timeframe,
             mode: tipMode,
             allow_simulated: allowPractice,
+            allow_moderate_risk: allowModerateRisk,
           }),
         });
         if (!res.ok) {
@@ -348,17 +351,30 @@ export default function TipsSection({
           ) : null}
         </div>
 
-        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-white/55">
-          <input
-            type="checkbox"
-            checked={allowPractice}
-            onChange={(e) => setAllowPractice(e.target.checked)}
-            className="rounded border-slate-300 text-[#00b386] focus:ring-[#00b386]"
-          />
-          <span>
-            Practice mode (allows simulated feed; trend &amp; ADX gates still enforced)
-          </span>
-        </label>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex cursor-pointer items-center gap-2 text-[11px] text-white/65">
+            <input
+              type="checkbox"
+              checked={allowModerateRisk}
+              onChange={(e) => setAllowModerateRisk(e.target.checked)}
+              className="rounded border-slate-300 text-[#00b386] focus:ring-[#00b386]"
+            />
+            <span>
+              Allow Moderate-Risk setups (borderline ADX &ge; 15 / R:R &ge; 1.2, tagged clearly)
+            </span>
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 text-[11px] text-white/55">
+            <input
+              type="checkbox"
+              checked={allowPractice}
+              onChange={(e) => setAllowPractice(e.target.checked)}
+              className="rounded border-slate-300 text-[#00b386] focus:ring-[#00b386]"
+            />
+            <span>
+              Practice mode (allows simulated feed)
+            </span>
+          </label>
+        </div>
       </div>
 
       {isSimulated && !allowPractice ? (
@@ -470,6 +486,8 @@ export default function TipsSection({
                     <span>#{tip.timeframe.toUpperCase()}</span>
                     {tip.isSimulated ? (
                       <span className="text-amber-300">#PRACTICE_SIMULATED</span>
+                    ) : tip.riskLevel === "MODERATE" ? (
+                      <span className="text-amber-300">#MODERATE_RISK</span>
                     ) : (
                       <span className="text-emerald-300">#VERIFIED_LIVE</span>
                     )}
@@ -512,6 +530,11 @@ export default function TipsSection({
                     TARGET - {tip.targets.join("  ")}
                   </div>
                   <div className="text-xs font-semibold text-down">SL - {tip.stopLoss}</div>
+                  {tip.riskNote ? (
+                    <div className="pt-1 font-sans text-[11px] font-medium text-amber-300">
+                      Moderate Risk: {tip.riskNote} (use smaller lot &amp; strict SL)
+                    </div>
+                  ) : null}
                 </div>
 
                 {tip.priceTrail.length > 0 ? (

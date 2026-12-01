@@ -261,12 +261,14 @@ class TipVerifyIn(BaseModel):
     timeframe: str = "5m"
     mode: str = "FNO"
     allow_simulated: bool = False
+    allow_moderate_risk: bool = False
 
 
 class TipScanIn(BaseModel):
     timeframe: str = "5m"
     mode: str = "FNO"
     allow_simulated: bool = False
+    allow_moderate_risk: bool = False
 
 
 class Hub:
@@ -1803,6 +1805,7 @@ def create_app(
         timeframe: str,
         mode: str,
         allow_simulated: bool,
+        allow_moderate_risk: bool = False,
     ) -> dict:
         if timeframe not in VALID_TIMEFRAMES:
             raise HTTPException(status_code=400, detail="Unsupported timeframe")
@@ -1893,6 +1896,7 @@ def create_app(
             news_tilt=news_ctx,
             option_rate=float(opt_cfg["risk_free_rate"]),
             allow_simulated=allow_simulated,
+            allow_moderate_risk=allow_moderate_risk,
             now=now.astimezone(IST),
             option_chain_lookup=chain_lookup if callable(chain_lookup) else None,
         )
@@ -1905,12 +1909,20 @@ def create_app(
             body.timeframe,
             body.mode,
             body.allow_simulated,
+            body.allow_moderate_risk,
         )
 
     @app.post("/api/tips/scan-indices")
     def scan_indices_tips_route(body: TipScanIn):
         results = [
-            _evaluate_verified_tip(ex, sym, body.timeframe, body.mode, body.allow_simulated)
+            _evaluate_verified_tip(
+                ex,
+                sym,
+                body.timeframe,
+                body.mode,
+                body.allow_simulated,
+                body.allow_moderate_risk,
+            )
             for ex, sym in HEADLINE_INDICES
         ]
         verified_count = sum(1 for item in results if item["tip"] is not None)

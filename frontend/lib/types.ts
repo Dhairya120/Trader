@@ -874,6 +874,8 @@ export type VerifiedTipPayload = {
   expiryType?: "WEEKLY" | "MONTHLY";
   dteDays?: number;
   isExpiryDay?: boolean;
+  riskLevel?: "LOW" | "MODERATE" | "BLOCKED";
+  riskNote?: string;
   isSimulated: boolean;
 };
 
@@ -883,9 +885,11 @@ export type TipVerificationResponse = {
   short_name: string;
   timeframe: string;
   mode: "FNO" | "SPOT";
-  verdict: "VERIFIED_TIP" | "PRACTICE_TIP" | "NO_CALL";
+  verdict: "VERIFIED_TIP" | "MODERATE_RISK_TIP" | "PRACTICE_TIP" | "NO_CALL";
   is_verified: boolean;
   is_practice: boolean;
+  risk_level?: "LOW" | "MODERATE" | "BLOCKED";
+  risk_note?: string;
   spot: number | null;
   freshness: Freshness;
   session_state: string;
