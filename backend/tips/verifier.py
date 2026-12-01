@@ -166,6 +166,7 @@ def _nearest_barrier(
     spot: float,
     zones: list[dict[str, Any]],
     direction: str,
+    min_gap: float = 0.0,
 ) -> float | None:
     """Return nearest support (for SELL/PE) or resistance (for BUY/CE) level ahead of entry."""
     candidates: list[float] = []
@@ -173,9 +174,9 @@ def _nearest_barrier(
         lvl = _num(z.get("level"))
         if lvl is None:
             continue
-        if direction == "BUY" and lvl > spot:
+        if direction == "BUY" and lvl > spot + min_gap:
             candidates.append(lvl)
-        elif direction == "SELL" and lvl < spot:
+        elif direction == "SELL" and lvl < spot - min_gap:
             candidates.append(lvl)
     if not candidates:
         return None
@@ -455,7 +456,7 @@ def verify_tip_candidate(
             if expected_dir == "BUY"
             else structure.get("support_zones", [])
         )
-        barrier = _nearest_barrier(spot, zones, expected_dir)
+        barrier = _nearest_barrier(spot, zones, expected_dir, min_gap=atr_val * 0.35)
         room = abs(barrier - spot) if barrier is not None else t1_dist * 1.5
         effective_target_dist = min(t1_dist, room) if barrier is not None else t1_dist
         rr_ratio = round(effective_target_dist / stop_dist, 2) if stop_dist > 0 else 0.0
