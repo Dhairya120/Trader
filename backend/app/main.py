@@ -1742,7 +1742,30 @@ def create_app(
         htf_trend: str | None = None
         if htf and htf in VALID_TIMEFRAMES:
             htf_payload = _compute_analysis_payload(app, ex_clean, sym_clean, htf)
-            htf_trend = str(htf_payload.get("structure", {}).get("trend") or "") or None
+            htf_struct = str(htf_payload.get("structure", {}).get("trend") or "").lower()
+            htf_inds = htf_payload.get("indicators", {})
+            htf_st = htf_inds.get("supertrend", {}).get("direction")
+            htf_macd_raw = htf_inds.get("macd", {}).get("histogram")
+            try:
+                htf_macd_h = float(htf_macd_raw) if htf_macd_raw is not None else None
+            except (TypeError, ValueError):
+                htf_macd_h = None
+            if (
+                htf_struct in ("bullish", "uptrend")
+                and htf_st == "bearish"
+                and htf_macd_h is not None
+                and htf_macd_h < 0
+            ):
+                htf_trend = "bearish"
+            elif (
+                htf_struct in ("bearish", "downtrend")
+                and htf_st == "bullish"
+                and htf_macd_h is not None
+                and htf_macd_h > 0
+            ):
+                htf_trend = "bullish"
+            else:
+                htf_trend = htf_struct or None
 
         quote = app.state.live_quotes.get((ex_clean, sym_clean)) or app.state.store.load_quotes(
             [(ex_clean, sym_clean)]
