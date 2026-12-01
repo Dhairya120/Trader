@@ -38,6 +38,13 @@ _SYMBOL_TO_GROWW: dict[tuple[str, str], tuple[str, str]] = {
     ("NSE", "NIFTY BANK"): ("CASH", "BANKNIFTY"),
     ("NSE", "NIFTY FIN SERVICE"): ("CASH", "FINNIFTY"),
     ("NSE", "NIFTY MIDCAP 100"): ("CASH", "MIDCPNIFTY"),
+    ("NSE", "NIFTY SMLCAP 100"): ("CASH", "SMLCAP100"),
+    ("NSE", "NIFTY IT"): ("CASH", "CNXIT"),
+    ("NSE", "NIFTY AUTO"): ("CASH", "CNXAUTO"),
+    ("NSE", "NIFTY PHARMA"): ("CASH", "CNXPHARMA"),
+    ("NSE", "NIFTY FMCG"): ("CASH", "CNXFMCG"),
+    ("NSE", "NIFTY METAL"): ("CASH", "CNXMETAL"),
+    ("NSE", "NIFTY ENERGY"): ("CASH", "CNXENERGY"),
     ("NSE", "INDIA VIX"): ("CASH", "INDIAVIX"),
     ("BSE", "SENSEX"): ("CASH", "SENSEX"),
 }
@@ -136,6 +143,8 @@ class GrowwProvider:
         self._client = http_client or httpx.Client(timeout=15.0)
         self._limiter = _RateLimiter(4.0)
         self._token_map: dict[int, tuple[str, str, str]] = {}
+        self._quote_cache: dict[tuple[str, str], tuple[float, QuoteRecord]] = {}
+        self._rate_limit_until = 0.0
         self._seed_default_tokens()
 
     def _seed_default_tokens(self) -> None:
@@ -241,13 +250,18 @@ class GrowwProvider:
         }
 
     def _handle_http_error(self, exc: Exception) -> None:
-        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403):
-            self.access_token = None
-            self.last_error = f"Groww auth failed ({exc.response.status_code})"
-            if self.on_session_invalid is not None:
-                self.on_session_invalid()
-        else:
-            self.last_error = str(exc)
+        if isinstance(exc, httpx.HTTPStatusError):
+            code = exc.response.status_code
+            if code in (401, 403):
+                self.access_token = None
+                self.last_error = f"Groww auth failed ({code})"
+                if self.on_session_invalid is not None:
+                    self.on_session_invalid()
+                return
+            if code == 429:
+                self._rate_limit_until = time.monotonic() + 5.0
+                return
+        self.last_error = str(exc)
 
     def instruments(self) -> list[InstrumentRecord]:
         records: list[InstrumentRecord] = []
@@ -314,11 +328,36 @@ class GrowwProvider:
     def quotes(self, keys: list[tuple[str, str]]) -> list[QuoteRecord]:
         if not keys:
             return []
-        out: list[QuoteRecord] = []
         now = datetime.now(IST)
+        mono = time.monotonic()
+
+        # Return cached quotes if fresh (< 3s) or inside 429 backoff window
+        cached_out: list[QuoteRecord] = []
+        missing: list[tuple[str, str]] = []
         for ex, sym in keys:
-            ex_clean = ex.strip().upper()
-            sym_clean = sym.strip().upper()
+            k = (ex.strip().upper(), sym.strip().upper())
+            hit = self._quote_cache.get(k)
+            if hit is not None and (mono - hit[0] < 3.0 or mono < self._rate_limit_until):
+                cached_out.append(hit[1])
+            else:
+                missing.append(k)
+
+        if not missing:
+            return cached_out
+
+        # Batch fetch via /v1/live-data/ltp + /v1/live-data/ohlc when > 1 symbol to avoid 429
+        if len(missing) > 1:
+            batch_out = self._quotes_batch(missing, now, mono)
+            if batch_out:
+                by_key = {(q.exchange, q.tradingsymbol): q for q in cached_out + batch_out}
+                return [
+                    by_key[(ex.strip().upper(), sym.strip().upper())]
+                    for ex, sym in keys
+                    if (ex.strip().upper(), sym.strip().upper()) in by_key
+                ]
+
+        out = list(cached_out)
+        for ex_clean, sym_clean in missing:
             seg, groww_sym = _SYMBOL_TO_GROWW.get((ex_clean, sym_clean), ("CASH", sym_clean))
             tok = _stable_token(ex_clean, sym_clean)
             try:
@@ -348,27 +387,107 @@ class GrowwProvider:
                         ex_ts = parsed_ts.astimezone(IST)
                     except ValueError:
                         ex_ts = now
-                out.append(
-                    QuoteRecord(
-                        exchange=ex_clean,
-                        tradingsymbol=sym_clean,
-                        instrument_token=tok,
-                        last_price=ltp,
-                        open=_dec(ohlc.get("open") or q.get("open")),
-                        high=_dec(ohlc.get("high") or q.get("high")),
-                        low=_dec(ohlc.get("low") or q.get("low")),
-                        prev_close=prev_close,
-                        volume=_dec(q.get("volume")),
-                        source="groww",
-                        exchange_timestamp=ex_ts or now,
-                        received_at=now,
-                    )
+                rec = QuoteRecord(
+                    exchange=ex_clean,
+                    tradingsymbol=sym_clean,
+                    instrument_token=tok,
+                    last_price=ltp,
+                    open=_dec(ohlc.get("open") or q.get("open")),
+                    high=_dec(ohlc.get("high") or q.get("high")),
+                    low=_dec(ohlc.get("low") or q.get("low")),
+                    prev_close=prev_close,
+                    volume=_dec(q.get("volume")),
+                    source="groww",
+                    exchange_timestamp=ex_ts or now,
+                    received_at=now,
                 )
+                self._quote_cache[(ex_clean, sym_clean)] = (time.monotonic(), rec)
+                out.append(rec)
                 self.last_error = None
             except Exception as exc:
                 self._handle_http_error(exc)
+                hit = self._quote_cache.get((ex_clean, sym_clean))
+                if hit is not None:
+                    out.append(hit[1])
                 log.warning("Groww quote failed for %s:%s: %s", ex_clean, sym_clean, exc)
         return out
+
+    def _quotes_batch(
+        self,
+        keys: list[tuple[str, str]],
+        now: datetime,
+        mono: float,
+    ) -> list[QuoteRecord]:
+        """Batch up to 50 instruments per segment using /v1/live-data/ltp and /ohlc."""
+        by_seg: dict[str, list[tuple[str, str, str]]] = {}
+        for ex_clean, sym_clean in keys:
+            seg, groww_sym = _SYMBOL_TO_GROWW.get((ex_clean, sym_clean), ("CASH", sym_clean))
+            by_seg.setdefault(seg, []).append((ex_clean, sym_clean, f"{ex_clean}_{groww_sym}"))
+
+        results: list[QuoteRecord] = []
+        for seg, items in by_seg.items():
+            for i in range(0, len(items), 50):
+                chunk = items[i : i + 50]
+                ex_syms = ",".join(item[2] for item in chunk)
+                try:
+                    self._limiter.wait()
+                    ltp_res = self._client.get(
+                        f"{_GROWW_BASE_URL}/live-data/ltp",
+                        headers=self._headers(),
+                        params={"segment": seg, "exchange_symbols": ex_syms},
+                    )
+                    ltp_res.raise_for_status()
+                    ltp_body = ltp_res.json()
+                    ltp_map = (
+                        ltp_body.get("payload")
+                        if isinstance(ltp_body.get("payload"), dict)
+                        else ltp_body
+                    )
+
+                    ohlc_map: dict[str, Any] = {}
+                    try:
+                        self._limiter.wait()
+                        ohlc_res = self._client.get(
+                            f"{_GROWW_BASE_URL}/live-data/ohlc",
+                            headers=self._headers(),
+                            params={"segment": seg, "exchange_symbols": ex_syms},
+                        )
+                        if ohlc_res.status_code == 200:
+                            ohlc_body = ohlc_res.json()
+                            ohlc_map = (
+                                ohlc_body.get("payload")
+                                if isinstance(ohlc_body.get("payload"), dict)
+                                else ohlc_body
+                            )
+                    except Exception:
+                        pass
+
+                    for ex_clean, sym_clean, g_key in chunk:
+                        ltp = _dec(ltp_map.get(g_key))
+                        if ltp is None:
+                            continue
+                        ohlc = ohlc_map.get(g_key) if isinstance(ohlc_map.get(g_key), dict) else {}
+                        rec = QuoteRecord(
+                            exchange=ex_clean,
+                            tradingsymbol=sym_clean,
+                            instrument_token=_stable_token(ex_clean, sym_clean),
+                            last_price=ltp,
+                            open=_dec(ohlc.get("open")),
+                            high=_dec(ohlc.get("high")),
+                            low=_dec(ohlc.get("low")),
+                            prev_close=_dec(ohlc.get("close")),
+                            volume=None,
+                            source="groww",
+                            exchange_timestamp=now,
+                            received_at=now,
+                        )
+                        self._quote_cache[(ex_clean, sym_clean)] = (mono, rec)
+                        results.append(rec)
+                    self.last_error = None
+                except Exception as exc:
+                    self._handle_http_error(exc)
+                    log.warning("Groww batch quotes failed (%s): %s", seg, exc)
+        return results
 
     def historical(
         self,

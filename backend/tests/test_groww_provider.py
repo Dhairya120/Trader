@@ -37,6 +37,31 @@ def test_groww_authenticate_quotes_and_historical():
             assert body["key_type"] == "approval"
             assert len(body["checksum"]) == 64
             return httpx.Response(200, json={"payload": {"token": "daily-groww-jwt"}})
+        if request.url.path == "/v1/live-data/ltp":
+            return httpx.Response(
+                200,
+                json={"payload": {"NSE_NIFTY": 24310.5, "NSE_BANKNIFTY": 52120.0}},
+            )
+        if request.url.path == "/v1/live-data/ohlc":
+            return httpx.Response(
+                200,
+                json={
+                    "payload": {
+                        "NSE_NIFTY": {
+                            "open": 24180.0,
+                            "high": 24340.0,
+                            "low": 24150.0,
+                            "close": 24200.0,
+                        },
+                        "NSE_BANKNIFTY": {
+                            "open": 52000.0,
+                            "high": 52200.0,
+                            "low": 51900.0,
+                            "close": 52010.0,
+                        },
+                    }
+                },
+            )
         if request.url.path == "/v1/live-data/quote":
             return httpx.Response(
                 200,
@@ -83,8 +108,9 @@ def test_groww_authenticate_quotes_and_historical():
     assert len(quotes) == 2
     assert quotes[0].last_price == Decimal("24310.5")
     assert quotes[0].source == "groww"
-    assert seen_requests[1][2]["trading_symbol"] == "NIFTY"
-    assert seen_requests[2][2]["trading_symbol"] == "BANKNIFTY"
+    assert seen_requests[1][1] == "/v1/live-data/ltp"
+    assert "NSE_NIFTY" in seen_requests[1][2]["exchange_symbols"]
+    assert "NSE_BANKNIFTY" in seen_requests[1][2]["exchange_symbols"]
 
     tok = _stable_token("NSE", "NIFTY 50")
     candles = prov.historical(
