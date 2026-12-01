@@ -89,6 +89,7 @@ from tips.verifier import (
 from tips.verifier import (
     HEADLINE_INDICES,
     HIGHER_TIMEFRAME_MAP,
+    next_index_expiry,
     verify_tip_candidate,
 )
 
@@ -1625,13 +1626,86 @@ def create_app(
     @app.get("/api/options/config")
     def options_config_route():
         cfg = load_options_config()
+        has_live_chain = (
+            app.state.provider.status().connected
+            and callable(getattr(app.state.provider, "option_chain", None))
+        )
         return {
             **cfg,
-            "chain_feed_status": "UNAVAILABLE",
+            "chain_feed_status": "ACTIVE" if has_live_chain else "UNAVAILABLE",
             "chain_feed_reason": (
-                "Live NSE/BSE option chain feed is UNAVAILABLE in current provider mode; "
-                "use the BSM & Payoff math calculator or supply chain rows."
+                f"Live {app.state.provider.name.upper()} option chain "
+                "(LTP, OI & Greeks) is active."
+                if has_live_chain
+                else (
+                    "Live NSE/BSE option chain feed is UNAVAILABLE in current provider mode; "
+                    "use the BSM & Payoff math calculator or supply chain rows."
+                )
             ),
+        }
+
+    @app.get("/api/options/chain/live")
+    def options_chain_live_route(
+        exchange: str = "NSE",
+        tradingsymbol: str = "NIFTY 50",
+    ):
+        ex_clean = exchange.strip().upper()
+        sym_clean = tradingsymbol.strip().upper()
+        chain_fn = getattr(app.state.provider, "option_chain", None)
+        if not app.state.provider.status().connected or not callable(chain_fn):
+            return {"status": "UNAVAILABLE", "rows": [], "expiry": None}
+        now = _now(app)
+        exp_info = next_index_expiry(sym_clean, now=now)
+        try:
+            payload = chain_fn(ex_clean, sym_clean, str(exp_info["expiry_date"]))
+        except Exception as exc:
+            return {"status": "UNAVAILABLE", "reason": str(exc), "rows": [], "expiry": exp_info}
+        strikes = payload.get("strikes") if isinstance(payload, dict) else None
+        underlying_ltp = payload.get("underlying_ltp") if isinstance(payload, dict) else None
+        if not isinstance(strikes, dict):
+            return {"status": "UNAVAILABLE", "rows": [], "expiry": exp_info}
+        parsed_rows = []
+        for k, legs in strikes.items():
+            try:
+                strike_val = float(k)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(legs, dict):
+                continue
+            ce = legs.get("CE") if isinstance(legs.get("CE"), dict) else {}
+            pe = legs.get("PE") if isinstance(legs.get("PE"), dict) else {}
+            ce_g = ce.get("greeks") if isinstance(ce.get("greeks"), dict) else {}
+            pe_g = pe.get("greeks") if isinstance(pe.get("greeks"), dict) else {}
+            parsed_rows.append(
+                {
+                    "strike": strike_val,
+                    "call_ltp": ce.get("ltp"),
+                    "call_oi": ce.get("open_interest") or 0,
+                    "call_iv": ce_g.get("iv"),
+                    "put_ltp": pe.get("ltp"),
+                    "put_oi": pe.get("open_interest") or 0,
+                    "put_iv": pe_g.get("iv"),
+                }
+            )
+        parsed_rows.sort(key=lambda r: r["strike"])
+        if underlying_ltp is not None and parsed_rows:
+            spot_f = float(underlying_ltp)
+            atm_idx = min(
+                range(len(parsed_rows)),
+                key=lambda i: abs(parsed_rows[i]["strike"] - spot_f),
+            )
+            lo = max(0, atm_idx - 5)
+            hi = min(len(parsed_rows), atm_idx + 6)
+            window_rows = parsed_rows[lo:hi]
+        else:
+            window_rows = parsed_rows[:11]
+        return {
+            "status": "LIVE",
+            "exchange": ex_clean,
+            "tradingsymbol": sym_clean,
+            "underlying_ltp": underlying_ltp,
+            "expiry": exp_info,
+            "rows": window_rows,
         }
 
     @app.post("/api/options/analyze")

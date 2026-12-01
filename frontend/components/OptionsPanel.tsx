@@ -13,8 +13,28 @@ type Props = {
   selected: Quote | null;
 };
 
+type LiveChainRow = {
+  strike: number;
+  call_ltp: number | null;
+  call_oi: number;
+  call_iv: number | null;
+  put_ltp: number | null;
+  put_oi: number;
+  put_iv: number | null;
+};
+
+type LiveChainPayload = {
+  status: string;
+  exchange?: string;
+  tradingsymbol?: string;
+  underlying_ltp?: number | null;
+  expiry?: { expiry_label?: string } | null;
+  rows: LiveChainRow[];
+};
+
 export default function OptionsPanel({ selected }: Props) {
   const [config, setConfig] = useState<OptionsConfigResponse | null>(null);
+  const [liveChain, setLiveChain] = useState<LiveChainPayload | null>(null);
   const [spotInput, setSpotInput] = useState("24000");
   const [strikeInput, setStrikeInput] = useState("24000");
   const [daysInput, setDaysInput] = useState("7");
@@ -32,6 +52,16 @@ export default function OptionsPanel({ selected }: Props) {
       .then(setConfig)
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    const ex = selected?.exchange ?? "NSE";
+    const sym = selected?.tradingsymbol ?? "NIFTY 50";
+    void fetchJson<LiveChainPayload>(
+      `${API_URL}/api/options/chain/live?exchange=${encodeURIComponent(ex)}&tradingsymbol=${encodeURIComponent(sym)}`,
+    )
+      .then(setLiveChain)
+      .catch(() => setLiveChain(null));
+  }, [selected?.exchange, selected?.tradingsymbol]);
 
   useEffect(() => {
     if (selected?.last_price && Number(selected.last_price) > 0) {
@@ -118,11 +148,50 @@ export default function OptionsPanel({ selected }: Props) {
         </span>
       </div>
 
-      <div className="mt-3 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
-        <strong>Option Chain Status: UNAVAILABLE</strong> —{" "}
+      <div
+        className={`mt-3 rounded-xl border px-3 py-2 text-[11px] ${
+          config?.chain_feed_status === "ACTIVE"
+            ? "border-up/40 bg-up/10 text-up"
+            : "border-amber-300/25 bg-amber-400/10 text-amber-200"
+        }`}
+      >
+        <strong>Option Chain Status: {config?.chain_feed_status ?? "UNAVAILABLE"}</strong> —{" "}
         {config?.chain_feed_reason ??
           "Live NSE/BSE option chain OI, PCR, and Max Pain require a live F&O feed. BSM pricing, Greeks, IV solver, and payoff math below are active."}
       </div>
+
+      {liveChain?.status === "LIVE" && liveChain.rows.length > 0 ? (
+        <div className="mt-3 overflow-x-auto rounded-xl border border-white/10">
+          <div className="flex items-center justify-between border-b border-white/10 px-3 py-2 text-[11px]">
+            <span className="font-semibold">
+              Live Option Chain: {liveChain.tradingsymbol} ({liveChain.expiry?.expiry_label ?? "Current Expiry"})
+            </span>
+            <span className="num text-white/60">Spot: {liveChain.underlying_ltp ?? spotInput}</span>
+          </div>
+          <table className="w-full text-right text-[11px]">
+            <thead>
+              <tr className="border-b border-white/10 text-white/50">
+                <th className="px-2.5 py-1.5">Call OI</th>
+                <th className="px-2.5 py-1.5">Call LTP</th>
+                <th className="px-2.5 py-1.5 text-center">Strike</th>
+                <th className="px-2.5 py-1.5">Put LTP</th>
+                <th className="px-2.5 py-1.5">Put OI</th>
+              </tr>
+            </thead>
+            <tbody>
+              {liveChain.rows.map((r) => (
+                <tr key={r.strike} className="border-b border-white/[0.06] last:border-b-0">
+                  <td className="num px-2.5 py-1 text-white/60">{r.call_oi.toLocaleString()}</td>
+                  <td className="num px-2.5 py-1 font-semibold text-up">{r.call_ltp ?? "—"}</td>
+                  <td className="num px-2.5 py-1 text-center font-bold">{r.strike}</td>
+                  <td className="num px-2.5 py-1 font-semibold text-down">{r.put_ltp ?? "—"}</td>
+                  <td className="num px-2.5 py-1 text-white/60">{r.put_oi.toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
 
       <form onSubmit={(e) => void runAnalyze(e)} className="mt-3 grid gap-2.5 sm:grid-cols-4 lg:grid-cols-8">
         <label className="block">
