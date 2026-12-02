@@ -427,7 +427,11 @@ def create_app(
             "login_path": (
                 "/auth/kite/login"
                 if current.provider == "kite" and s_state != "NOT_CONFIGURED"
-                else None
+                else (
+                    "/auth/groww/refresh"
+                    if current.provider == "groww" and s_state != "NOT_CONFIGURED"
+                    else None
+                )
             ),
             "capabilities": cap.to_dict(),
             "budget": budget.snapshot(),
@@ -1933,6 +1937,7 @@ def create_app(
             "disclaimer": TIPS_DISCLAIMER,
         }
 
+    @app.get("/auth/groww/refresh")
     @app.post("/auth/groww/refresh")
     def groww_refresh():
         current = app.state.provider
@@ -1941,12 +1946,16 @@ def create_app(
         if not current.api_key or not current.api_secret:
             raise HTTPException(status_code=400, detail="Groww API key/secret not configured")
         now = _now(app)
-        token, expiry = current.authenticate(now)
+        try:
+            token, expiry = current.authenticate(now)
+        except Exception as exc:
+            current.last_error = str(exc)
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         if app.state.settings.app_secret:
             blob = encrypt_token(app.state.settings.app_secret, token)
             app.state.store.save_session("groww", "groww", blob, now, expiry)
         _bootstrap(app.state.store, current)
-        return {"status": "connected", "expires_at": expiry.isoformat()}
+        return RedirectResponse(app.state.settings.frontend_origin)
 
     @app.get("/auth/kite/login")
     def kite_login():

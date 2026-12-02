@@ -536,13 +536,13 @@ export default function Dashboard() {
               <span className="pill pill-active">{status.session_state}</span>
             ) : null}
 
-            {/* Kite login */}
+            {/* Kite / Groww login */}
             {status?.login_path && !status.connected ? (
               <a
                 className="btn btn-primary px-3 py-1 text-xs"
                 href={`${API_URL}${status.login_path}`}
               >
-                Log in to Kite
+                {status.provider === "groww" ? "Reconnect Groww" : "Log in to Kite"}
               </a>
             ) : null}
 
